@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>دليل الجلسة — صناع الحجة</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="project/components/bundle.css">
+<link rel="stylesheet" href="session.css">
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="/"><img src="_blob/38eb2fcc9b7da301b5838fcb67aa5538" alt="صناع الحجة"></a>
+  <div class="top-text">
+    <h1>دليل الجلسة</h1>
+    <p>حوار أعمق.. وعقول أكثر إقناعاً</p>
+  </div>
+  <a class="btn print" href="/#/book" style="text-decoration:none"><i data-icon="ticket"></i>احجز دورك</a>
+  <a class="btn print" href="/#/timer" style="text-decoration:none"><i data-icon="clock"></i>المؤقت</a>
+  <button class="btn btn-primary print" onclick="window.print()"><i data-icon="printer"></i>طباعة</button>
+</header>
+
+<nav class="guide-tabs" aria-label="أقسام الدليل">
+  <a href="#route">مسار الجلسة</a>
+  <a href="#debaters">المتناظرون</a>
+  <a href="#judges">التحكيم</a>
+  <a href="#roles">الأدوار</a>
+  <a href="#voting">التصويت والنتائج</a>
+  <a href="#tools">أدوات مدير الجلسة</a>
+</nav>
+
+<main>
+
+  <!-- At a glance -->
+  <section class="stats" aria-label="الجلسة باختصار">
+    <div class="stat"><i data-icon="users"></i><b>16</b><span>شخصاً على الأقل</span></div>
+    <div class="stat"><i data-icon="message"></i><b>3 ضد 3</b><span>متناظرون</span></div>
+    <div class="stat"><i data-icon="gavel"></i><b>2</b><span>محكّمان</span></div>
+    <div class="stat"><i data-icon="badge"></i><b>6</b><span>أدوار تنظيمية</span></div>
+  </section>
+
+  <!-- 1. Route -->
+  <section id="route">
+    <h2><span class="num">01</span>مسار الجلسة</h2>
+    <p class="lead">ترتيب الجلسة من البداية إلى النهاية.</p>
+    <ol class="route">
+      <li><i data-icon="crown"></i><b>الافتتاح</b><span>ترحيب رئيس النادي والتعريف بالنادي والضيوف</span></li>
+      <li><i data-icon="mic"></i><b>المسار</b><span>مدير الجلسة يشرح المسار ويقدّم أصحاب الأدوار</span></li>
+      <li><i data-icon="badge"></i><b>الأدوار</b><span>المحكم والمقيم العام، ومنسق الوقت والقاعة والتسجيل وتجميع الأصوات يعرّفان بدوريهما</span></li>
+      <li class="hl"><i data-icon="message"></i><b>المناظرة الأساسية</b><span>القضية، التحضير، الموالاة والمعارضة</span></li>
+      <li><i data-icon="vote"></i><b>تصويت الجمهور</b><span>على الفريق الأكثر إقناعاً</span></li>
+      <li><i data-icon="zap"></i><b>المناظرات السريعة</b><span>ثم تصويت الجمهور — والحكام يحسبون الدرجات</span></li>
+      <li><i data-icon="file"></i><b>التقارير</b><span>تقرير الوقت والحضور، والتقييم العام</span></li>
+      <li class="gold"><i data-icon="trophy"></i><b>النتائج والختام</b><span>تسليم المنصة لرئيس النادي</span></li>
+    </ol>
+
+    <div class="rules">
+      <h3><i data-icon="shield"></i>قواعد ثابتة طوال الجلسة</h3>
+      <ul>
+        <li>التصويت على قوة الإقناع والأداء، لا على الرأي الشخصي في القضية.</li>
+        <li>الموقف في المناظرة لا يمثّل بالضرورة رأي المتحدث.</li>
+        <li>يُعلن الوقت قبل كل فقرة، ومنسق الوقت والقاعة والتسجيل هو المرجع عند انتهاء الزمن.</li>
+        <li>إن لم يوجد مدير جلسة مستقل، يذكر رئيس النادي أنه سيجمع الدورين لهذه الجلسة فقط.</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 2. Debaters -->
+  <section id="debaters">
+    <h2><span class="num">02</span>تشكيلة المتناظرين <small>3 ضد 3</small></h2>
+    <div class="teams">
+      <article class="team pro">
+        <header><i data-icon="thumbsUp"></i><h3>فريق الموالاة</h3><span class="pill">3 أعضاء</span></header>
+        <ol>
+          <li><b>م1</b>التعريف وبناء الحجج</li>
+          <li><b>م2</b>التفنيد وتدعيم الفريق</li>
+          <li><b>م3</b>التفنيد الشامل وتلخيص الموقف</li>
+        </ol>
+      </article>
+      <article class="team con">
+        <header><i data-icon="thumbsDown"></i><h3>فريق المعارضة</h3><span class="pill">3 أعضاء</span></header>
+        <ol>
+          <li><b>م1</b>نقض الموالاة وبناء الرفض</li>
+          <li><b>م2</b>التفنيد ودعم الرفض</li>
+          <li><b>م3</b>حسم النزاع والرد الشامل</li>
+        </ol>
+      </article>
+    </div>
+    <div class="note"><i data-icon="clock"></i><p><b>خطاب الرد:</b> 4 دقائق لكل فريق — <b>المعارضة تبدأ أولاً</b> ثم الموالاة.</p></div>
+  </section>
+
+  <!-- 3. Judges -->
+  <section id="judges">
+    <h2><span class="num">03</span>هيئة التحكيم الرسمية <small>محكّمان</small></h2>
+    <div class="judges">
+      <div class="judge-card">
+        <i data-icon="gavel" class="big"></i>
+        <dl>
+          <dt>التشكيل</dt><dd>رئيس المحكمين + محكم ومقيم عام</dd>
+          <dt>النطاق</dt><dd>المناظرة الرئيسية فقط</dd>
+          <dt>المهمة</dt><dd>تقييم الحجج والاستدلال والتفنيد، وإعلان الفائز مع لمحة وشرح أسباب الاختيار</dd>
+        </dl>
+      </div>
+      <div class="callouts">
+        <div class="callout tip"><i data-icon="lightbulb"></i><p><b>نصيحة تنظيمية:</b> ابدأ المناظرات السريعة فور انتهاء المناظرة الرئيسية، ليستغل الحكام هذا الوقت في حساب الدرجات بهدوء.</p></div>
+        <div class="callout warn"><i data-icon="alert"></i><p><b>خطأ شائع:</b> الحكام <u>لا يحكّمون</u> المناظرات السريعة؛ التصويت عليها للجمهور فقط.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. Roles -->
+  <section id="roles">
+    <h2><span class="num">04</span>الأدوار</h2>
+    <p class="lead">اضغط على أي دور لترى مهامه والنص الجاهز للقراءة. استبدل ما بين الأقواس <span class="ph">[ ]</span> بمعلومات الجلسة.</p>
+
+    <div class="roles">
+
+      <details class="role c-navy">
+        <summary><i data-icon="crown"></i><span><b>رئيس النادي</b><small>يفتتح الجلسة ويعلن النتائج</small></span></summary>
+        <div class="role-body">
+          <h4>نص الافتتاح</h4>
+          <blockquote>
+            <p>السلام عليكم ورحمة الله وبركاته، وأسعد الله مساءكم جميعاً. حياكم الله في جلسة نادي صناع الحجة، وسعيدة جداً بوجودكم معنا اليوم.</p>
+            <p>نادي صناع الحجة نادي مناظرات أسبوعي نمارس فيه الحوار، وبناء الحجج، والتفكير النقدي، والإقناع، والتحدث بثقة أمام الآخرين.</p>
+            <p>وفكرة النادي ليست أن ندافع دائماً عن آرائنا الشخصية؛ أحياناً قد نأخذ موقفاً لا نتفق معه، والهدف أن نتعلم كيف نبني حجة قوية ونناقش باحترام ومنهجية.</p>
+            <p>وبما أن معنا اليوم بعض الوجوه الجديدة، خلونا نتعرف على بعض بسرعة. كل شخص يقول لنا اسمه، وإذا يحب، نبذة بسيطة جداً عنه.</p>
+          </blockquote>
+          <h4>نص الختام وإعلان النتائج</h4>
+          <blockquote>
+            <p>يعطيكم العافية جميعاً. وصلنا الآن إلى ختام جلستنا، وقبل لا ننهي نعلن نتائج اليوم.</p>
+            <p>في المناظرة الأساسية كانت نتيجة تصويت الجمهور: فريق الموالاة <span class="ph">[عدد الأصوات]</span>، وفريق المعارضة <span class="ph">[عدد الأصوات]</span>. وبالتالي الفريق الفائز بتصويت الجمهور اليوم هو فريق <span class="ph">[الفريق]</span>. ألف مبروك لهم، ونعطي الفريقين تصفيق لأن الهدف الأساسي هو التدريب والتطور.</p>
+            <p>وفي المناظرات السريعة، حصل <span class="ph">[الاسم]</span> على <span class="ph">[عدد]</span> أصوات، وحصل <span class="ph">[الاسم]</span> على <span class="ph">[عدد]</span> أصوات. والفائز اليوم هو <span class="ph">[الاسم]</span>. ألف مبروك.</p>
+            <p>أشكر كل من شارك اليوم، سواء كمتناظر أو صاحب دور أو من الجمهور، وأشكر بشكل خاص رئيس المحكمين، والمحكم والمقيم العام، ومنسق الوقت والقاعة والتسجيل، ورئيس المناظرات السريعة. إن شاء الله نشوفكم في الجلسة القادمة. يعطيكم العافية.</p>
+          </blockquote>
+        </div>
+      </details>
+
+      <details class="role c-brand">
+        <summary><i data-icon="mic"></i><span><b>مدير الجلسة</b><small>يضبط المنصة والنظام ويعلن تصويت الجمهور · ٨ نقاط</small></span></summary>
+        <div class="role-body">
+          <ul class="tasks">
+            <li>يشرح مسار الجلسة ويقدّم أصحاب الأدوار.</li>
+            <li>يعلن القضية ويدير الانتقال بين الفقرات.</li>
+            <li>يتأكد من الالتزام بالوقت والتنظيم، ويعلن نتائج تصويت الجمهور.</li>
+          </ul>
+          <h4>شرح المسار</h4>
+          <blockquote><p>قبل لا نبدأ، أعطيكم فكرة سريعة عن مسار جلستنا اليوم: نتعرف أولاً على أصحاب الأدوار، بعدها المناظرة الأساسية، ثم تصويت الجمهور، وبعدها المناظرات السريعة، ثم تصويت آخر، وفي النهاية التقارير والتقييم العام وإعلان النتائج.</p></blockquote>
+          <h4>إعلان القضية — Motion</h4>
+          <blockquote>
+            <p>وقضية مناظرتنا اليوم هي: «هذا المجلس يرى أن <span class="ph">[القضية]</span>». أكرر القضية: «هذا المجلس يرى أن <span class="ph">[القضية]</span>».</p>
+            <p>فريق الموالاة سيدافع عن القضية، وفريق المعارضة سيعارضها. أمام الفريقين الآن <span class="ph">[عدد الدقائق]</span> دقائق للتحضير. يبدأ وقت التحضير الآن.</p>
+          </blockquote>
+          <h4>بدء المناظرة</h4>
+          <blockquote>
+            <p>انتهى وقت التحضير. نبدأ الآن المناظرة، وأذكّر الجميع بضرورة احترام الوقت وتعليمات منسق الوقت والقاعة.</p>
+            <p>نبدأ مع المتحدث الأول من فريق الموالاة، <span class="ph">[الاسم]</span>. تفضل، المنصة لك.</p>
+          </blockquote>
+          <h4>تصويت الجمهور</h4>
+          <blockquote><p>الآن حان وقت تصويت الجمهور. صوّتوا للفريق الأكثر إقناعاً، لا لرأيكم الشخصي في الموضوع. اسألوا أنفسكم: من قدّم حججاً أوضح؟ من ردّ بشكل أفضل؟ ومن أقنعكم أكثر؟ تفضلوا بالتصويت الآن.</p></blockquote>
+          <h4>تسليم المنصة</h4>
+          <blockquote><p>بهذا نكون أنهينا جميع فقرات الجلسة، وأعيد الآن المنصة إلى رئيس النادي لإعلان النتائج وختام الجلسة.</p></blockquote>
+        </div>
+      </details>
+
+      <details class="role c-brand">
+        <summary><i data-icon="zap"></i><span><b>رئيس المناظرات السريعة</b><small>إدارة الارتجال والمواضيع المفاجئة · ٨ نقاط</small></span></summary>
+        <div class="role-body">
+          <ul class="tasks">
+            <li>يختار متنافسين بشكل <span class="ph">[عشوائي / تطوعي]</span>.</li>
+            <li>90 ثانية للتحضير بعد إعلان الموضوع.</li>
+            <li>المطلوب: موقف واضح، سبب يدعمه، وردّ على الطرف الآخر إن أمكن.</li>
+          </ul>
+          <h4>النص الجاهز للقراءة</h4>
+          <blockquote><p>يعطيكم العافية جميعاً. المتناظران لهذه الجولة هما <span class="ph">[الاسم]</span> و<span class="ph">[الاسم]</span>، وموضوعكم هو: «هذا المجلس يرى أن <span class="ph">[الموضوع]</span>». لكل متحدث <span class="ph">[المدة]</span>. يبدأ وقت التحضير الآن.</p></blockquote>
+        </div>
+      </details>
+
+      <details class="role c-accent">
+        <summary><i data-icon="gavel"></i><span><b>رئيس المحكمين</b><small>يقود تحكيم المناظرة الرئيسية ويعلن القرار · ١٥ نقطة</small></span></summary>
+        <div class="role-body">
+          <ul class="tasks">
+            <li>يقود تحكيم المناظرة الرئيسية مع المحكم والمقيم العام.</li>
+            <li>يقيّم الحجج والاستدلال والتفنيد، لا الرأي الشخصي في القضية.</li>
+            <li>يعلن الفريق الفائز وأفضل متحدث رسمي مع لمحة وشرح أسباب الاختيار.</li>
+          </ul>
+          <h4>إعلان القرار</h4>
+          <blockquote><p>يعطيكم العافية. بعد المداولة، قرار هيئة التحكيم أن الفريق الفائز هو فريق <span class="ph">[الموالاة / المعارضة]</span>، والسبب الرئيسي <span class="ph">[السبب]</span>. وأفضل متحدث رسمي اليوم هو <span class="ph">[الاسم]</span>، لأنه <span class="ph">[السبب]</span>. ألف مبروك.</p></blockquote>
+        </div>
+      </details>
+
+      <details class="role c-accent">
+        <summary><i data-icon="award"></i><span><b>محكم ومقيم عام</b><small>يحكّم المناظرة ويقيّم الجلسة كاملة · ١٥ نقطة</small></span></summary>
+        <div class="role-body">
+          <ul class="tasks">
+            <li>يشارك رئيس المحكمين في تحكيم المناظرة الرئيسية.</li>
+            <li>يقدّم التقييم العام للجلسة في فقرة التقارير.</li>
+          </ul>
+          <h4>معايير التقييم العام</h4>
+          <ul class="checks">
+            <li>هل بدأت الجلسة في الوقت؟</li>
+            <li>هل كانت التعليمات واضحة؟</li>
+            <li>هل كان الانتقال بين الفقرات سلساً؟</li>
+            <li>هل عرف كل شخص دوره؟</li>
+            <li>هل كان الجمهور متفاعلاً؟</li>
+            <li>هل الجو منظم ومريح؟</li>
+            <li>ما أفضل نقطة في الجلسة؟</li>
+            <li>ما أهم نقطة تحتاج تحسيناً؟</li>
+          </ul>
+          <h4>التقرير</h4>
+          <blockquote><p>بشكل عام، الجلسة اليوم كانت <span class="ph">[منظمة / حيوية / جيدة جداً]</span>. من أبرز نقاط القوة: <span class="ph">[نقطة]</span>، <span class="ph">[نقطة]</span>، <span class="ph">[نقطة]</span>. ومن النقاط التي يمكن تطويرها: <span class="ph">[نقطة 1]</span> و<span class="ph">[نقطة 2]</span>. ونصيحتي للجلسة القادمة: <span class="ph">[التوصية]</span>.</p></blockquote>
+        </div>
+      </details>
+
+      <details class="role c-navy">
+        <summary><i data-icon="clock"></i><span><b>منسق الوقت والقاعة والتسجيل وتجميع الأصوات</b><small>دور واحد يجمع التنسيق كله · ٨ نقاط</small></span></summary>
+        <div class="role-body">
+          <ul class="tasks">
+            <li><b>القاعة:</b> يجهّز المقاعد والمنصة والجرس قبل البدء.</li>
+            <li><b>التسجيل:</b> يسجّل الحضور وأسماء أصحاب الأدوار والمتناظرين.</li>
+            <li><b>الوقت:</b> يتابع وقت كل فقرة ومتحدث بالإشارات والجرس (أو بمؤقت الموقع).</li>
+            <li><b>الأصوات:</b> يشرف على التصويت من الجوال أو البطاقات ويجمع النتائج.</li>
+          </ul>
+          <div class="lights" aria-label="إشارات الوقت">
+            <span class="light g">أخضر</span><span class="light y">أصفر</span><span class="light r">أحمر</span><span class="light bell"><i data-icon="bell"></i>الجرس</span>
+          </div>
+          <table class="timing">
+            <thead><tr><th>مدة المتحدث</th><th>تنبيه</th><th>تنبيه أخير</th><th>جرس نهائي</th></tr></thead>
+            <tbody>
+              <tr><td>3 دقائق</td><td>2:00</td><td>2:30</td><td>3:00</td></tr>
+              <tr><td>دقيقتان</td><td>1:30</td><td>—</td><td>2:00</td></tr>
+            </tbody>
+          </table>
+          <p class="small">في المناظرة السريعة يُعلن وقت التحضير ووقت الحديث قبل بدء الجولة. <a href="/#/timer">افتح مؤقت المناظرة</a></p>
+          <h4>التعريف بالدور</h4>
+          <blockquote><p>يعطيكم العافية. أنا اليوم منسق الوقت والقاعة والتسجيل وتجميع الأصوات. سأتابع وقت كل فقرة وكل متحدث: الإشارة الأولى تعني أن الوقت المتبقي قليل، والجرس النهائي يعني أن الوقت انتهى وعلى المتحدث أن ينهي كلامه. وسأسجّل الحضور وأجمع أصوات الجمهور بعد كل تصويت.</p></blockquote>
+          <h4>التقرير</h4>
+          <blockquote><p>بالنسبة للوقت اليوم، كان عندنا <span class="ph">[عدد]</span> متحدثين التزموا بالوقت بشكل كامل. <span class="ph">[الاسم]</span> تجاوز الوقت بحوالي <span class="ph">[عدد]</span> ثانية. وحضر الجلسة <span class="ph">[عدد]</span> شخصاً، وشارك في التصويت <span class="ph">[عدد]</span>.</p></blockquote>
+        </div>
+      </details>
+
+    </div>
+  </section>
+
+  <!-- 5. Voting -->
+  <section id="voting">
+    <h2><span class="num">05</span>نظام التصويت <small>الجمهور والحكام</small></h2>
+    <div class="votes">
+      <article class="vote"><i data-icon="users"></i><h3>تصويت الجمهور للمناظرة</h3><ul><li>أفضل متناظر</li><li>أفضل حجة</li><li>أفضل تفنيد</li></ul></article>
+      <article class="vote"><i data-icon="zap"></i><h3>تصويت الجمهور للسريعة</h3><ul><li>أفضل متناظر سريع</li><li>أفضل حجة</li><li>أفضل تفنيد</li></ul></article>
+      <article class="vote judges-vote"><i data-icon="gavel"></i><h3>قرار الحكام</h3><ul><li>أفضل متحدث رسمي</li><li>الفريق الفائز</li></ul></article>
+    </div>
+    <div class="criteria">
+      <span>ذكّر الجمهور بمعايير التصويت:</span>
+      <b>قوة الحجج</b><b>جودة الرد على الطرف الآخر</b><b>الإقناع وطريقة العرض</b>
+    </div>
+
+    <h3 class="sub"><i data-icon="trophy"></i>الترتيب النهائي لإعلان الفائزين</h3>
+    <ol class="results">
+      <li><span class="step">1</span><div><b>نتائج المناظرات السريعة</b><span class="flow">أفضل حجة <i data-icon="arrow"></i> أفضل تفنيد <i data-icon="arrow"></i> <mark>أفضل متناظر سريع</mark></span></div></li>
+      <li><span class="step">2</span><div><b>نتائج المناظرة الرئيسية — تصويت الجمهور</b><span class="flow">أفضل تفنيد <i data-icon="arrow"></i> أفضل حجة <i data-icon="arrow"></i> <mark>أفضل متناظر (الجمهور)</mark></span></div></li>
+      <li><span class="step">3</span><div><b>قرار الحكام الرسمي</b><span class="flow">لمحة وشرح أسباب الاختيار <i data-icon="arrow"></i> <mark>أفضل متحدث رسمي</mark> <i data-icon="arrow"></i> <mark>الفريق الفائز</mark></span></div></li>
+      <li><span class="step">4</span><div><b>التوثيق</b><span class="flow">تسجيل كافة النتائج برمز <span class="code">Debate ID</span></span></div></li>
+    </ol>
+  </section>
+
+  <!-- 6. Tools -->
+  <section id="tools">
+    <h2><span class="num">06</span>أدوات مدير الجلسة</h2>
+    <div class="tools">
+      <div class="panel">
+        <h3><i data-icon="message"></i>جمل انتقال جاهزة <small>اضغط للنسخ</small></h3>
+        <ul class="phrases">
+          <li><button>شكراً [الاسم]. ننتقل الآن إلى...</button></li>
+          <li><button>قبل ما نبدأ، أذكّر الجميع بالوقت المحدد وتعليمات منسق الوقت والقاعة.</button></li>
+          <li><button>انتهى وقت التحضير، ونبدأ الآن مع...</button></li>
+          <li><button>بهذا نكون أنهينا هذه الفقرة، وننتقل الآن إلى تصويت الجمهور.</button></li>
+          <li><button>تم تسجيل النتيجة، وسنعلنها في الختام.</button></li>
+          <li><button>وصلنا الآن إلى فقرة التقارير والتقييم.</button></li>
+          <li><button>شكراً على ملاحظاتك، ويعطيك العافية.</button></li>
+        </ul>
+      </div>
+      <div class="panel">
+        <h3><i data-icon="check"></i>قبل فتح الجلسة <small><button class="reset" type="button">إعادة</button></small></h3>
+        <ul class="checklist">
+          <li><label><input type="checkbox">تحديد القضية الأساسية ومواضيع المناظرات السريعة</label></li>
+          <li><label><input type="checkbox">تحديد أسماء أصحاب الأدوار والمتناظرين</label></li>
+          <li><label><input type="checkbox">تحديد أوقات كل متحدث وكل فقرة</label></li>
+          <li><label><input type="checkbox">تجهيز الجرس والإشارات أو مؤقت الموقع للمنسق</label></li>
+          <li><label><input type="checkbox">فتح استطلاعات التصويت في الموقع ومشاركة الرابط</label></li>
+          <li><label><input type="checkbox">التأكد من أن المحكم والمقيم العام يعرف معايير التقييم</label></li>
+          <li><label><input type="checkbox">كتابة أسماء المشاركين في الأماكن [ ]</label></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">نادي صناع الحجة — نادي الفريق الوطني للمناظرات</footer>
+<div class="toast" role="status" aria-live="polite"></div>
+
+<script src="session.js"></script>
+</body>
+</html>

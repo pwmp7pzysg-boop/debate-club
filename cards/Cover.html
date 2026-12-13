@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cover — صناع الحجة</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../project/components/bundle.css">
+<style>body{padding:16px;box-sizing:border-box}</style>
+</head><body>
+<!-- @dsCard height=288 -->
+<style>
+  html,body{margin:0}
+  .cv{position:relative;width:960px;height:288px;background:var(--surface-100);overflow:hidden;font-family:var(--font-sans)}
+  .cv svg{position:absolute;top:0;left:480px}
+  .b{fill:var(--brand)} .bs{fill:var(--brand-soft)} .a{fill:var(--accent)} .i{fill:var(--ink)} .s{fill:var(--surface-100)}
+  .tl{rx:var(--radius-md)}
+  .txt{position:absolute;left:40px;bottom:40px;max-width:420px;direction:rtl;text-align:left}
+  .nm{font-weight:900;font-size:72px;line-height:.95;color:var(--ink);margin:0}
+  .tg{font-size:14px;color:var(--ink-muted);margin:12px 0 0}
+</style>
+<div class="cv">
+  <!-- blocks: brand 288x288 slab (radius-md), ink 160x128, accent 160x136, brand-soft 120x88
+       arrangement: one tall brand slab bleeding off the right edge with satellites stacked to its left
+       pattern: the logo's diamonds — a literal motif from the wordmark — as squares rotated 45°, in accent and surface-100
+       steps/radii: gaps space-4 (16), diamond 24/32px, corners radius-md -->
+  <svg width="480" height="288" viewBox="0 0 480 288">
+    <rect class="bs tl" x="16" y="184" width="120" height="88"/>
+    <rect class="i tl" x="152" y="16" width="160" height="128"/>
+    <rect class="a tl" x="152" y="160" width="160" height="136"/>
+    <rect class="b tl" x="328" y="-16" width="168" height="320"/>
+    <rect class="a" x="400" y="56" width="32" height="32" transform="rotate(45 416 72)"/>
+    <rect class="a" x="376" y="196" width="24" height="24" transform="rotate(45 388 208)"/>
+    <rect class="a" x="424" y="196" width="24" height="24" transform="rotate(45 436 208)"/>
+    <rect class="s" x="220" y="68" width="24" height="24" transform="rotate(45 232 80)"/>
+    <rect class="b" x="64" y="216" width="24" height="24" transform="rotate(45 76 228)"/>
+  </svg>
+  <div class="txt">
+    <p class="nm">صناع الحجة</p>
+    <p class="tg">نادي الفريق الوطني للمناظرات — بسيط، واضح، سهل الاستخدام.</p>
+  </div>
+</div>
+
+</body></html>

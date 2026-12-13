@@ -1,0 +1,50 @@
+{
+  "v": 3,
+  "layout": "files",
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-01T14:55:00Z"
+  },
+  "title": "صناع الحجة",
+  "namespace": "SunnaaAlHujja",
+  "libraries": [],
+  "sections": {},
+  "groups": [
+    "Logos"
+  ],
+  "assetGroups": {
+    "Logos": {
+      "name": "Logos",
+      "tile": "l",
+      "order": [
+        "logo-mark.png",
+        "logo-full.png"
+      ],
+      "files": {
+        "logo-mark.png": {
+          "name": "logo-mark.png",
+          "blob": "38eb2fcc9b7da301b5838fcb67aa5538",
+          "size": 179211,
+          "type": "image/png"
+        },
+        "logo-full.png": {
+          "name": "logo-full.png",
+          "blob": "cfd200139a9ba2f63ffd973aa8eae430",
+          "size": 191763,
+          "type": "image/png"
+        }
+      }
+    }
+  },
+  "blobs": {},
+  "docs": {
+    "readme": "project/README.md",
+    "sections": []
+  },
+  "lastChange": {
+    "by": "Claude",
+    "at": "2026-12-08T13:40:00Z",
+    "via": "Claude chat",
+    "note": "Added Calendar for Bees components, bee/event/RSVP tokens, breakpoints, refreshed Mountain and Leaderboard, and a developer Build guide."
+  }
+}

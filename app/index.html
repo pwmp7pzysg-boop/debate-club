@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>صناع الحجة</title>
+<meta name="theme-color" content="#062b4d">
+<link rel="icon" href="/_blob/38eb2fcc9b7da301b5838fcb67aa5538">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap">
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/app/app.css">
+<script>
+  // Apply language and colour mode before the first paint.
+  (function () {
+    var l = localStorage.getItem('lang') || 'ar', m = localStorage.getItem('mode') || 'auto';
+    var d = document.documentElement; d.lang = l; d.dir = l === 'ar' ? 'rtl' : 'ltr';
+    d.dataset.mode = m === 'dark' || (m === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+  })();
+</script>
+<script type="module" src="/app/main.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div id="app"><div class="boot"><img src="/_blob/38eb2fcc9b7da301b5838fcb67aa5538" alt="" width="72"></div></div>
+<div id="toasts" aria-live="polite"></div>
+<noscript><p style="padding:24px">This site needs JavaScript. · يحتاج هذا الموقع إلى JavaScript.</p></noscript>
+</body>
+</html>

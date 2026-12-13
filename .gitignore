@@ -1,0 +1,12 @@
+# Member data: the database and uploaded photos never go to GitHub.
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Local and system files
+.DS_Store
+node_modules/
+.env
+.env.*
+.vercel/

@@ -1,0 +1,39 @@
+<!-- @dsCard group="My Profile" height=640 subtitle="Interactive demo — pick a level, press +" -->
+<div class="ds" style="padding:24px;display:flex;flex-direction:column;gap:20px;max-width:560px">
+  <div style="display:flex;align-items:center;gap:16px">
+    <span class="av av-lg">ا</span>
+    <div style="flex:1"><div class="h2">اسم العضو</div><div class="small" style="color:var(--ink-muted);direction:ltr;text-align:right">Membership ID: MC-001</div></div>
+    <button class="btn btn-secondary" style="height:36px;padding:0 12px">تغيير الصورة</button>
+  </div>
+  <div class="lv-steps" id="steps"></div>
+  <div class="card" style="gap:12px">
+    <div><div class="h2" id="lt"></div><p class="card-sub" id="ld"></p></div>
+    <div style="display:flex;justify-content:space-between" class="label"><span>نسبة الإنجاز</span><span id="pc" style="direction:ltr">0%</span></div>
+    <div class="bar"><i id="pb" style="width:0"></i></div>
+    <div id="reqs"></div>
+    <div class="reward"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="9" r="6"/><path d="m9 14-2 7 5-3 5 3-2-7"/></svg><span id="rw"></span></div>
+  </div>
+  <p class="small" style="color:var(--ink-muted);margin:0">نموذج للتجربة وليس بيانات أعضاء فعلية.</p>
+</div>
+<script>
+  const L = [
+    {t:"المستوى 1: المناظر الكفء", d:"تعلم أساسيات المناظرة، وفهم هيكل النقاش، وضبط الوقت.", r:[["المشاركة في مناظرات النادي",10],["أداء أدوار مختلفة داخل النادي",3],["دعوة زوار لحضور الاجتماعات",3]], w:"المكافأة عند إتمام المستوى: شهادة مناظر كفء"}
+  ];
+  for (let i = 2; i <= 5; i++) L.push({t:"المستوى " + i, d:"تُضاف متطلبات هذا المستوى من نظام النادي.", r:[["متطلب ١",5],["متطلب ٢",3]], w:"المكافأة عند إتمام المستوى: شهادة المستوى " + i});
+  const done = L.map(l => l.r.map(() => 0));
+  let cur = 0;
+  const $ = id => document.getElementById(id);
+  function draw() {
+    $('steps').innerHTML = L.map((_, i) => '<button class="lv-step' + (i === cur ? ' is-on' : '') + '" data-i="' + i + '">' + (i + 1) + '</button>').join('');
+    const l = L[cur]; $('lt').textContent = l.t; $('ld').textContent = l.d; $('rw').textContent = l.w;
+    $('reqs').innerHTML = l.r.map((q, j) => '<div class="req"><span class="req-t">' + q[0] + '</span><span class="req-n' + (done[cur][j] >= q[1] ? ' is-full' : '') + '">' + done[cur][j] + ' / ' + q[1] + '</span><button class="plus" data-j="' + j + '" aria-label="إضافة">+</button></div>').join('');
+    const p = Math.round(100 * l.r.reduce((s, q, j) => s + Math.min(done[cur][j], q[1]) / q[1], 0) / l.r.length);
+    $('pc').textContent = p + '%'; $('pb').style.width = p + '%';
+  }
+  document.addEventListener('click', e => {
+    const s = e.target.closest('.lv-step'), pl = e.target.closest('.plus');
+    if (s) { cur = +s.dataset.i; draw(); }
+    if (pl) { const j = +pl.dataset.j; if (done[cur][j] < L[cur].r[j][1]) done[cur][j]++; draw(); }
+  });
+  draw();
+</script>

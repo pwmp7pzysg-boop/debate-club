@@ -1,0 +1,29 @@
+<!-- @dsCard group="The Mountain" height=600 subtitle="رحلة القمة — five level banners, members by level" -->
+<div class="ds" style="padding:16px;display:flex;justify-content:center">
+  <div style="position:relative;width:358px;height:540px;border-radius:16px;overflow:hidden;background:#fde6d6">
+    <svg viewBox="0 0 358 540" width="358" height="540" aria-hidden="true" style="position:absolute;inset:0">
+      <circle cx="282" cy="104" r="44" fill="#f6b48c"/>
+      <polygon points="0,540 0,350 62,282 104,330 142,300 190,540" fill="#f2c6a8"/>
+      <polygon points="190,540 268,330 300,356 358,300 358,540" fill="#e9a27f"/>
+      <polygon points="14,540 179,62 196,200 176,300 204,420 186,540" fill="#4a86b8"/>
+      <polygon points="179,62 344,540 186,540 204,420 176,300 196,200" fill="#1b5285"/>
+      <polygon points="179,62 151,142 163,134 172,152 182,136 192,154 207,142" fill="#ffffff"/>
+      <path d="M300 528 C 220 520, 120 500, 150 470 S 260 440, 220 400 S 110 370, 150 330 S 240 300, 205 262 S 140 230, 170 196 S 200 160, 182 128" fill="none" stroke="#fff3ea" stroke-width="2.5" stroke-dasharray="6 7" stroke-linecap="round"/>
+      <line x1="179" y1="64" x2="179" y2="20" stroke="#13213a" stroke-width="2.5"/><polygon points="179,20 206,28 179,37" fill="var(--brand)"/>
+    </svg>
+    <div id="lv" style="position:absolute;inset:0"></div>
+  </div>
+</div>
+<script>
+  var names = ['المناظر الكفء','المناظر المتقدم','المناظر المحترف','مدرّب المناظرات','سفير المناظرة العالمي'];
+  var ring = ['var(--medal-bronze)','var(--medal-silver)','var(--medal-gold)','var(--bee-thu)','var(--brand)'];
+  var top = [470, 382, 294, 206, 92], counts = [5, 4, 3, 2, 1], box = document.getElementById('lv'), k = 0;
+  names.forEach(function (n, i) {
+    var d = document.createElement('div');
+    d.style.cssText = 'position:absolute;left:0;right:0;top:' + (top[i] - 40) + 'px;display:flex;flex-direction:column;align-items:center';
+    var row = '<div style="display:flex">';
+    for (var j = 0; j < counts[i]; j++) { k++; row += '<span style="width:36px;height:36px;margin:0 -3px;border-radius:50%;background:#fbf3ec;color:var(--accent);display:grid;place-items:center;font:800 12px var(--font-sans);border:3px solid ' + ring[i] + '">ع' + k + '</span>'; }
+    d.innerHTML = row + '</div><div style="height:28px;margin-top:4px;padding:0 14px;border-radius:999px;background:rgba(6,43,77,.92);color:#fff;display:flex;align-items:center;gap:8px;font:700 13px var(--font-sans)"><span style="color:#f0b394;font-weight:800">' + (i + 1) + '</span>' + n + '</div>';
+    box.appendChild(d);
+  });
+</script>

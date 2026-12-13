@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1F3D2B">
+  <meta name="description" content="ميدان الحجة: أدوات المناظرة من نادي صناع الحجة — بنك قضايا، مؤقت يُدار من الهاتف، بطاقات حكام وبطولات.">
+  <title>ميدان الحجة</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Aref+Ruqaa:wght@400;700&family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="/arena/arena.css">
+  <script>
+    (function () {
+      try {
+        var s = JSON.parse(localStorage.getItem('arena.settings') || '{}'), th = s.theme || 'auto';
+        var dark = th === 'dark' || (th === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <a class="skip" href="#view">تخطَّ إلى المحتوى</a>
+  <div id="app"><div class="boot" aria-busy="true"><span class="wm-seal">ح</span></div></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <noscript>يحتاج ميدان الحجة إلى تفعيل JavaScript.</noscript>
+  <script type="module" src="/arena/main.js"></script>
+</body>
+</html>
