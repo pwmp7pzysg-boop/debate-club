@@ -1,5 +1,5 @@
 // Admin dashboard. Each section is shown only to admins with that area; the super admin sees everything.
-import { api, state, t, L, tx, html, raw, icon, avatar, badge, num, fmtDate, ago, toast, modal, confirmBox, act, loading, empty, formData, can, esc } from './core.js';
+import { locale, api, state, t, L, tx, html, raw, icon, avatar, badge, num, fmtDate, ago, toast, modal, confirmBox, act, loading, empty, formData, can, esc } from './core.js';
 import { mount } from './pages.js';
 import { filesPanel, storageAdmin } from './files.js';
 
@@ -23,13 +23,18 @@ const SECTIONS = [
   ['settings', 'settings', 'super'],
   ['audit', 'clipboard', null],
 ];
+// What an admin sees: one overview and six clear areas; each area opens the sections it holds.
+const GROUPS = [['overview', 'chart', ['overview']], ['g_sessions', 'calendar', ['meetings']], ['g_bookings', 'ticket', ['bookings']], ['g_members', 'users', ['members', 'points', 'referrals', 'awards']],
+  ['g_results', 'vote', ['voting', 'reports']], ['g_news', 'megaphone', ['announcements']], ['g_settings', 'settings', ['settings', 'levels', 'files', 'audit']]];
 const allowed = area => area === null || (area === 'super' ? isSuper() : can(area));
 
 export async function adminPage(el, parts) {
   const sec = parts[0] || 'overview';
   const entry = SECTIONS.find(s => s[0] === sec);
-  const tabs = html`<nav class="admin-tabs" aria-label="${t('nav.admin')}">${SECTIONS.filter(s => allowed(s[2])).map(([k, ic]) => html`<a href="#/admin/${k}" class="${k === sec ? 'on' : ''}">${icon(ic)}<span>${t('adm.' + k)}</span></a>`)}</nav>`;
-  mount(el, html`<header class="page-h"><h1>${icon('shield')}${t('nav.admin')}</h1>
+  const may = k => allowed(SECTIONS.find(x => x[0] === k)[2]), groups = GROUPS.map(([k, ic, list]) => [k, ic, list.filter(may)]).filter(g => g[2].length), cur = groups.find(g => g[2].includes(sec));
+  const tabs = html`<nav class="adm-groups" aria-label="${t('nav.admin')}">${groups.map(g => html`<a href="#/admin/${g[2][0]}" class="${g === cur ? 'on' : ''}" ${g === cur ? raw('aria-current="page"') : ''}>${icon(g[1])}<span>${t('adm.' + g[0])}</span></a>`)}</nav>
+    ${cur && cur[2].length > 1 ? html`<nav class="tabs" aria-label="${t('adm.' + cur[0])}">${cur[2].map(k => html`<a href="#/admin/${k}" class="${k === sec ? 'on' : ''}" ${k === sec ? raw('aria-current="page"') : ''}>${t('adm.' + k)}</a>`)}</nav>` : ''}`;
+  mount(el, html`<header class="page-h"><h1>${t('nav.admin')}</h1>
     <p class="muted">${isSuper() ? t('adm.you_super') : t('adm.you_admin', { areas: state.me.areas.map(a => t('area.' + a)).join('، ') || '—' })}</p></header>
     ${tabs}<div id="admBody">${loading()}</div>`);
   const body = $('#admBody', el);
@@ -49,7 +54,7 @@ async function memberOptions(selected) {
 function barChart(series, { label, color = 'brand' } = {}) {
   const W = 360, H = 150, pad = 22, max = Math.max(1, ...series.map(s => s.n));
   const bw = (W - pad) / series.length;
-  const month = ym => new Intl.DateTimeFormat(state.lang === 'ar' ? 'ar-KW' : 'en-GB', { month: 'short' }).format(new Date(ym + '-15'));
+  const month = ym => new Intl.DateTimeFormat(locale(), { month: 'short' }).format(new Date(ym + '-15'));
   return html`<figure class="chart"><figcaption>${label}</figcaption>
     <svg viewBox="0 0 ${W} ${H + 20}" role="img" aria-label="${label}: ${series.map(s => `${s.ym} ${s.n}`).join(', ')}">
       <line x1="0" x2="${W}" y1="${H}" y2="${H}" class="axis"/>
@@ -122,22 +127,23 @@ async function meetingDetail(el, id) {
     const acts = [];
     if (can('bookings') && r.booking_id) {
       if (r.state === 'pending') acts.push(html`<button class="btn primary sm" data-b="approve" data-id="${r.booking_id}">${t('adm.approve')}</button><button class="btn ghost sm" data-b="reject" data-id="${r.booking_id}">${t('adm.reject')}</button>`);
+      if (r.state === 'confirmed' && r.verified === false) acts.push(html`<button class="btn ghost sm" data-b="approve" data-id="${r.booking_id}">${t('adm.allow_files')}</button>`);
       if (r.state === 'confirmed' && held) acts.push(html`<button class="btn primary sm" data-b="complete" data-id="${r.booking_id}">${icon('check')}${t('adm.complete')}</button><button class="btn ghost sm" data-b="no_show" data-id="${r.booking_id}">${t('adm.no_show')}</button>`);
       if (['pending', 'confirmed'].includes(r.state)) acts.push(html`<button class="btn ghost sm" data-b="cancel" data-id="${r.booking_id}">${t('adm.cancel_booking')}</button>`);
     }
-    return html`<tr class="g-${r.grp}"><td><b>${tx(r)}</b>${r.points ? html` <small class="muted">+${num(r.points)}</small>` : ''}</td>
+    return html`<tr class="g-${r.grp}"><td><b>${tx(r)}</b>${/^(debater|judge|prop|opp)_\d$/.test(r.role_key) ? ' ' + num(r.role_key.slice(-1)) : ''}${r.points ? html` <small class="muted">+${num(r.points)}</small>` : ''}</td>
       <td>${r.state === 'fixed' ? html`<b>${r.fixed_name}</b>` : r.member ? html`<a class="ulink" href="#/u/${r.member.id}">${avatar(r.member, 26)}<span>${r.member.name}</span></a>` : html`<span class="muted">—</span>`}</td>
       <td>${r.state === 'fixed' ? html`<span class="pill">${t('st.fixed')}</span>` : stPill(r.state)}</td>
       <td class="acts">${acts}${can('bookings') && r.bookable && r.state !== 'completed' ? html`<select data-assign="${r.id}" aria-label="${t('adm.assign')}">${raw(String(opts).replace('>' + esc(t('adm.pick_member')) + '<', '>' + esc(r.member ? t('adm.reassign') : t('adm.assign')) + '<'))}</select>` : ''}</td></tr>`;
   };
   mount(el, html`<a class="back" href="#/admin/meetings">${icon('chevron', 'flip')}${t('adm.meetings')}</a>
   <div class="row between"><div><h2>${tx(m, 'title')}</h2><p class="muted">${fmtDate(m.date)}${m.time ? ' · ' + m.time : ''}${m.venue ? ' · ' + m.venue : ''} · ${stPill(m.status)}</p></div>
-    <div class="row">${can('meetings') ? html`<button class="btn ghost" id="editM">${icon('edit')}${t('edit')}</button>
+    <div class="row"><a class="btn primary" href="#/book/${m.id}">${icon('flag')}${t('run.title')}</a>${can('meetings') ? html`<button class="btn ghost" id="editM">${icon('edit')}${t('edit')}</button>
       <button class="btn ghost" id="toggleB">${m.booking_open ? icon('lock') : icon('ticket')}${m.booking_open ? t('adm.close_booking') : t('adm.open_booking')}</button>
       ${m.status === 'scheduled' ? html`<button class="btn ghost" data-st="completed">${t('adm.mark_completed')}</button>` : ''}
       ${m.status !== 'archived' ? html`<button class="btn ghost" data-st="archived">${t('adm.archive')}</button>` : html`<button class="btn ghost" data-st="scheduled">${t('adm.unarchive')}</button>`}` : ''}
       ${can('reports') ? html`<a class="btn ghost" href="/api/admin/export/meeting/${m.id}" download>${icon('download')}CSV</a>` : ''}</div></div>
-  <section class="card"><h3>${t('adm.allocation')}</h3><p class="muted small">${held ? t('adm.complete_hint') : t('adm.complete_after')}</p>
+  <section class="card"><h3>${t('adm.allocation')}</h3><p class="muted small">${held ? t('adm.complete_hint') : t('adm.complete_after')} ${t('adm.allow_files_hint')}</p>
     <div class="tbl-wrap"><table class="tbl alloc"><thead><tr><th>${t('adm.role')}</th><th>${t('adm.member')}</th><th>${t('status')}</th><th></th></tr></thead><tbody>${m.roles.map(row)}</tbody></table></div></section>
   <section class="card"><div class="row between"><h3>${icon('vote')}${t('vote.title')}</h3><div class="row">${can('voting') ? html`<a class="btn ghost sm" href="#/admin/voting/${m.id}">${t('vote.manage')}</a>` : ''}<a class="btn primary sm" href="#/reveal/${m.id}">${icon('trophy')}${t('vote.reveal')}</a></div></div>
     <p class="muted">${polls.length ? t('adm.polls_n', { n: num(polls.length) }) : t('vote.none')}</p></section>
@@ -183,13 +189,14 @@ async function meetingDetail(el, id) {
 }
 
 // ---------- Bookings queue ----------
-async function bookings(el, [status = 'pending']) {
+async function bookings(el, [status = 'confirmed']) {
   const list = await api('/admin/bookings' + (status === 'all' ? '' : '?status=' + status));
-  mount(el, html`<div class="seg">${['pending', 'confirmed', 'completed', 'cancelled', 'rejected', 'no_show', 'all'].map(s => html`<a href="#/admin/bookings/${s}" class="${s === status ? 'on' : ''}">${s === 'all' ? t('all') : t('st.' + s)}</a>`)}</div>
+  mount(el, html`<div class="seg">${['confirmed', 'pending', 'completed', 'cancelled', 'rejected', 'no_show', 'all'].map(s => html`<a href="#/admin/bookings/${s}" class="${s === status ? 'on' : ''}">${s === 'all' ? t('all') : t('st.' + s)}</a>`)}</div>
     ${list.length ? html`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('adm.member')}</th><th>${t('adm.role')}</th><th>${t('adm.meeting')}</th><th>${t('status')}</th><th></th></tr></thead><tbody>
     ${list.map(b => html`<tr><td><a class="ulink" href="#/u/${b.user_id}">${avatar(b, 26)}<span>${b.name}</span></a></td><td>${tx(b)}</td><td><a href="#/admin/meetings/${b.meeting_id}">${L(b.title_en, b.title_ar)}</a><br><small class="muted">${fmtDate(b.date)}</small></td>
       <td>${stPill(b.status)}<br><small class="muted">${ago(b.created_at)}</small></td>
       <td class="acts">${b.status === 'pending' ? html`<button class="btn primary sm" data-b="approve" data-id="${b.id}">${t('adm.approve')}</button><button class="btn ghost sm" data-b="reject" data-id="${b.id}">${t('adm.reject')}</button>` : ''}
+        ${b.status === 'confirmed' && !b.verified ? html`<button class="btn ghost sm" data-b="approve" data-id="${b.id}">${t('adm.allow_files')}</button>` : ''}
         ${b.status === 'confirmed' ? html`<button class="btn primary sm" data-b="complete" data-id="${b.id}">${t('adm.complete')}</button><button class="btn ghost sm" data-b="no_show" data-id="${b.id}">${t('adm.no_show')}</button><button class="btn ghost sm" data-b="cancel" data-id="${b.id}">${t('adm.cancel_booking')}</button>` : ''}</td></tr>`)}</tbody></table></div>` : empty(t('adm.no_bookings'))}`);
   $$('[data-b]', el).forEach(b => b.onclick = async () => {
     const a = b.dataset.b;
@@ -460,5 +467,5 @@ async function audit(el) {
   const rows = await api('/admin/audit');
   mount(el, html`<p class="muted">${isSuper() ? t('adm.audit_all') : t('adm.audit_own')}</p>
     ${rows.length ? html`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('date')}</th><th>${t('adm.by')}</th><th>${t('adm.action')}</th><th>${t('adm.target')}</th><th>${t('adm.details')}</th></tr></thead><tbody>
-    ${rows.map(r => html`<tr><td>${new Date(r.created_at).toLocaleString(state.lang === 'ar' ? 'ar-KW' : 'en-GB', { timeZone: 'Asia/Kuwait', dateStyle: 'medium', timeStyle: 'short' })}</td><td>${r.actor_name || '—'}</td><td><code>${r.action}</code></td><td><code>${r.target || ''}</code></td><td><small class="muted mono">${(r.details || '').slice(0, 160)}</small></td></tr>`)}</tbody></table></div>` : empty(t('adm.no_audit'))}`);
+    ${rows.map(r => html`<tr><td>${new Date(r.created_at).toLocaleString(locale(), { timeZone: 'Asia/Kuwait', dateStyle: 'medium', timeStyle: 'short' })}</td><td>${r.actor_name || '—'}</td><td><code>${r.action}</code></td><td><code>${r.target || ''}</code></td><td><small class="muted mono">${(r.details || '').slice(0, 160)}</small></td></tr>`)}</tbody></table></div>` : empty(t('adm.no_audit'))}`);
 }

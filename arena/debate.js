@@ -9,7 +9,7 @@ const CONFETTI = ['#062b4d', '#015b9a', '#da8d67', '#f6c9ae', '#ffffff', '#8cc0e
 // ---------- formats ----------
 const sp = (side, label, sec) => ({ side, label, sec });
 export const FORMATS = {
-  club: { name: 'نظام النادي', hint: '٦ متحدثين وكلمتا ختام', list: () => [
+  club: { name: 'نظام النادي', hint: '6 متحدثين وكلمتا ختام', list: () => [
     sp('prep', 'وقت التحضير', 300),
     sp('prop', 'المتحدث الأول — الموالاة', 180), sp('opp', 'المتحدث الأول — المعارضة', 180),
     sp('prop', 'المتحدث الثاني — الموالاة', 180), sp('opp', 'المتحدث الثاني — المعارضة', 180),
@@ -28,6 +28,8 @@ export async function newDebatePage(view, query) {
   const bank = await loadMotions().catch(() => ({ motions: [] }));
   const pre = query.get('motion') ? bank.motions.find(m => String(m.id) === query.get('motion')) : null;
   const d = { prop: 'الموالاة', opp: 'المعارضة', motion: pre ? pre.text : '', format: 'club', speeches: FORMATS.club.list() };
+  const want = query.get('format'); // e.g. a link straight to a short debate
+  if (want && Object.hasOwn(FORMATS, want)) { d.format = want; d.speeches = FORMATS[want].list(); }
 
   const total = () => d.speeches.reduce((a, s) => a + s.sec, 0);
   const rows = () => html`${d.speeches.map((s, i) => html`<li class="seg-row s-${s.side}" data-i="${i}">
@@ -39,7 +41,7 @@ export async function newDebatePage(view, query) {
 
   view.innerHTML = String(html`${pageHead('مناظرة جديدة', 'أربع خطوات وتبدأ. يمكنك ربط هاتفك بعد البدء.')}
     <form class="wizard" data-form novalidate>
-      <section class="step"><h2><span class="num">١</span>الفريقان</h2>
+      <section class="step"><h2><span class="num">1</span>الفريقان</h2>
         <div class="teams">
           <label class="team s-prop"><span>الموالاة</span><input name="prop" value="${d.prop}" maxlength="60" required></label>
           <button type="button" class="coin" data-toss aria-label="قرعة الجهات">${icon('coin')}<span>قرعة</span></button>
@@ -48,21 +50,21 @@ export async function newDebatePage(view, query) {
         <p class="muted small" data-toss-out aria-live="polite">اكتب اسمي الفريقين، ثم اضغط «قرعة» لتحديد الجهات عشوائياً.</p>
       </section>
 
-      <section class="step"><h2><span class="num">٢</span>القضية</h2>
+      <section class="step"><h2><span class="num">2</span>القضية</h2>
         <textarea name="motion" rows="3" maxlength="300" placeholder="يرى هذا المجلس أن…" aria-label="نص القضية">${d.motion}</textarea>
         <div class="row wrap"><button type="button" class="btn soft sm" data-pick>${icon('bank')}من بنك القضايا</button>
           <button type="button" class="btn soft sm" data-rand>${icon('shuffle')}قضية عشوائية</button></div>
       </section>
 
-      <section class="step"><h2><span class="num">٣</span>نظام المناظرة</h2>
+      <section class="step"><h2><span class="num">3</span>نظام المناظرة</h2>
         <div class="formats" role="radiogroup" aria-label="النظام">${Object.entries(FORMATS).map(([k, f]) => html`<button type="button" role="radio" data-fmt="${k}" aria-checked="${k === d.format}" class="${k === d.format ? 'on' : ''}"><b>${f.name}</b><small>${f.hint}</small></button>`)}</div>
         ${S.me ? html`<div><button type="button" class="btn soft sm" data-booked>${icon('users')}ضع أسماء المتحدثين من حجوزات النادي</button></div>` : ''}
         <ol class="segs" data-segs>${rows()}</ol>
         <div class="row between"><button type="button" class="btn ghost sm" data-add>${icon('plus')}أضف فقرة</button><span class="muted small" data-total>المجموع ${n(Math.round(total() / 60))} دقيقة</span></div>
       </section>
 
-      <section class="step"><h2><span class="num">٤</span>ابدأ</h2>
-        <p class="muted">ستفتح شاشة المؤقت ويظهر رمز من ٤ أرقام. أدخله في هاتفك من «انضم برمز» للتحكم عن بُعد.</p>
+      <section class="step"><h2><span class="num">4</span>ابدأ</h2>
+        <p class="muted">ستفتح شاشة المؤقت ويظهر رمز من 4 أرقام. أدخله في هاتفك من «انضم برمز» للتحكم عن بُعد.</p>
         <button class="btn primary lg block" data-go>${icon('play')}ابدأ المناظرة</button>
       </section>
     </form>`);
@@ -89,7 +91,7 @@ export async function newDebatePage(view, query) {
   if (booked) booked.onclick = async () => {
     const list = await act(booked, () => api('/meetings')); if (!list) return;
     const who = {}; if (list[0]) for (const r of list[0].roles) if (r.member && ['confirmed', 'completed'].includes(r.state)) who[r.role_key] = r.member.name;
-    if (!Object.keys(who).some(k => /^(prop|opp)_/.test(k))) return toast(list[0] ? 'لا يوجد متحدثون مؤكدون في الجلسة القادمة بعد.' : 'لا توجد جلسة قادمة في النادي.', 'err');
+    if (!Object.keys(who).some(k => /^(prop|opp)_/.test(k))) return toast(list[0] ? 'لم تُعلن فرق الجلسة القادمة بعد.' : 'لا توجد جلسة قادمة في النادي.', 'err');
     d.format = 'club'; d.speeches = FORMATS.club.list();
     view.querySelectorAll('[data-fmt]').forEach(x => { const on = x.dataset.fmt === 'club'; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
     const at = { prop: 0, opp: 0 };
@@ -306,9 +308,9 @@ export async function roomPage(view, code) {
       <nav class="strip" aria-label="الفقرات">${room.speeches.map((x, i) => html`<button class="chip s-${x.side} ${i === st.i ? 'on' : ''} ${i < st.i ? 'past' : ''}" data-jump="${i}" ${isCtl() ? '' : 'disabled'}>${x.label}</button>`)}</nav>
       ${isCtl() ? html`<footer class="controls">
         <button class="ibtn" data-a="prev" aria-label="الفقرة السابقة">${icon('prev')}</button>
-        <button class="ibtn" data-adj="-30" aria-label="إنقاص ٣٠ ثانية" dir="ltr">−30</button>
+        <button class="ibtn" data-adj="-30" aria-label="إنقاص 30 ثانية" dir="ltr">−30</button>
         <button class="playbtn" data-a="${st.running ? 'pause' : 'start'}" aria-label="${st.running ? 'إيقاف مؤقت' : 'تشغيل'}">${icon(st.running ? 'pause' : 'play')}</button>
-        <button class="ibtn" data-adj="30" aria-label="زيادة ٣٠ ثانية" dir="ltr">+30</button>
+        <button class="ibtn" data-adj="30" aria-label="زيادة 30 ثانية" dir="ltr">+30</button>
         <button class="ibtn" data-a="next" aria-label="الفقرة التالية">${icon('next')}</button>
         <button class="ibtn" data-a="reset" aria-label="إعادة الفقرة">${icon('reset')}</button>
         <button class="btn gold sm" data-result>${icon('trophy')}النتيجة</button>
@@ -431,7 +433,7 @@ export async function remotePage(view, code) {
         <button class="ibtn big" data-a="next" aria-label="التالية">${icon('next')}</button>
       </section>
       <section class="pad small">
-        <button class="btn ghost-light" data-adj="-30">٣٠ ثانية أقل</button><button class="btn ghost-light" data-a="reset">${icon('reset')}إعادة</button><button class="btn ghost-light" data-adj="30">٣٠ ثانية أكثر</button>
+        <button class="btn ghost-light" data-adj="-30">30 ثانية أقل</button><button class="btn ghost-light" data-a="reset">${icon('reset')}إعادة</button><button class="btn ghost-light" data-adj="30">30 ثانية أكثر</button>
       </section>
       <details class="remote-list"><summary>${icon('list')}كل الفقرات (${n(room.speeches.length)})</summary>
         <ol>${room.speeches.map((x, i) => html`<li><button class="s-${x.side} ${i === st.i ? 'on' : ''}" data-jump="${i}"><span>${x.label}</span><small>${n(mins(x.sec))} د</small></button></li>`)}</ol></details>
@@ -491,8 +493,8 @@ export async function judgePage(view, code) {
         <label class="s-prop"><input type="radio" name="winner" value="prop"><span>${room.prop}${room.prop !== 'الموالاة' ? html`<small>الموالاة</small>` : ''}</span></label>
         <label class="s-opp"><input type="radio" name="winner" value="opp"><span>${room.opp}${room.opp !== 'المعارضة' ? html`<small>المعارضة</small>` : ''}</span></label></fieldset>
       <div class="grid2">
-        <label class="field"><span>درجة ${room.prop} (من ١٠٠)</span><input name="prop_score" type="number" min="0" max="100" inputmode="numeric"></label>
-        <label class="field"><span>درجة ${room.opp} (من ١٠٠)</span><input name="opp_score" type="number" min="0" max="100" inputmode="numeric"></label></div>
+        <label class="field"><span>درجة ${room.prop} (من 100)</span><input name="prop_score" type="number" min="0" max="100" inputmode="numeric"></label>
+        <label class="field"><span>درجة ${room.opp} (من 100)</span><input name="opp_score" type="number" min="0" max="100" inputmode="numeric"></label></div>
       <label class="field"><span>أفضل متحدث</span><input name="best" maxlength="60"></label>
       <label class="field"><span>ملاحظة للفريقين (اختياري)</span><textarea name="note" rows="3" maxlength="500"></textarea></label>
       <button class="btn primary lg block">${icon('gavel')}أرسل البطاقة</button>
@@ -531,7 +533,7 @@ export function quickTimerPage(view) {
       <div class="presets" role="group" aria-label="المدة">${PRE.map(m => html`<button data-pre="${m}" class="${t.sec === m * 60 ? 'on' : ''}">${n(m)} د</button>`)}</div>
       <div class="bigclock" data-clock dir="ltr">0:00</div>
       <div class="bar" aria-hidden="true"><span data-bar></span></div>
-      <div class="row center"><button class="ibtn ghosty" data-adj="-30" aria-label="إنقاص ٣٠ ثانية" dir="ltr">−30</button><button class="ibtn ghosty" data-adj="30" aria-label="زيادة ٣٠ ثانية" dir="ltr">+30</button></div>
+      <div class="row center"><button class="ibtn ghosty" data-adj="-30" aria-label="إنقاص 30 ثانية" dir="ltr">−30</button><button class="ibtn ghosty" data-adj="30" aria-label="زيادة 30 ثانية" dir="ltr">+30</button></div>
     </section>
     <footer class="controls">
       <button class="ibtn" data-reset aria-label="إعادة">${icon('reset')}</button>

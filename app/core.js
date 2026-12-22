@@ -44,17 +44,20 @@ export function applyLocale() {
 }
 
 // ---------- formatting ----------
-const nf = () => new Intl.NumberFormat(state.lang === 'ar' ? 'ar-KW' : 'en-GB');
+// Arabic words, but always the digits 0–9: on dates, times, counters and anything a member typed.
+export const locale = () => (state.lang === 'ar' ? 'ar-KW-u-ca-gregory-nu-latn' : 'en-GB');
+export const latin = s => String(s ?? '').replace(/[\u0660-\u0669\u06F0-\u06F9]/g, c => c.charCodeAt(0) & 15);
+const nf = () => new Intl.NumberFormat(locale());
 export const num = n => nf().format(n || 0);
 export function fmtDate(iso, opts = { day: 'numeric', month: 'long', year: 'numeric' }) {
   if (!iso) return '';
   const d = iso.length === 10 ? new Date(iso + 'T12:00:00+03:00') : new Date(iso);
-  return new Intl.DateTimeFormat(state.lang === 'ar' ? 'ar-KW' : 'en-GB', Object.assign({ timeZone: 'Asia/Kuwait' }, opts)).format(d);
+  return new Intl.DateTimeFormat(locale(), Object.assign({ timeZone: 'Asia/Kuwait' }, opts)).format(d);
 }
 export const fmtDay = iso => fmtDate(iso, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 export function ago(iso) {
   const s = (Date.now() - new Date(iso)) / 1000;
-  const rtf = new Intl.RelativeTimeFormat(state.lang === 'ar' ? 'ar' : 'en', { numeric: 'auto' });
+  const rtf = new Intl.RelativeTimeFormat(state.lang === 'ar' ? 'ar-u-nu-latn' : 'en', { numeric: 'auto' });
   if (s < 60) return rtf.format(0, 'second');
   if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute');
   if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour');
@@ -66,7 +69,7 @@ export function ago(iso) {
 export class Raw { constructor(s) { this.s = s; } toString() { return this.s; } }
 export const raw = s => new Raw(s);
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ESC[c]);
+export const esc = s => latin(s).replace(/[&<>"']/g, c => ESC[c]);
 function val(v) {
   if (v == null || v === false) return '';
   if (v instanceof Raw) return v.s;
@@ -81,6 +84,8 @@ export function html(strings, ...vals) {
 
 // ---------- icons (24px outline, 2px stroke) ----------
 const P = {
+  pin: '<path d="M12 22s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/>',
+  tools: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   home: '<path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2h-4v-7H9v7H5a2 2 0 0 1-2-2z"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
@@ -145,7 +150,7 @@ export function icon(name, cls = '') {
 export function avatar(u, size = 40, cls = '') {
   if (!u) return '';
   const initials = String(u.name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('');
-  const theme = u.theme || 'brand';
+  const theme = u.theme || 'navy';
   return html`<span class="avatar t-${theme} ${cls}" style="--s:${size}px">${u.avatar ? html`<img src="${u.avatar}" alt="" loading="lazy">` : html`<b>${initials}</b>`}</span>`;
 }
 export function badge(a, { locked = false, size = 72 } = {}) {
@@ -153,27 +158,34 @@ export function badge(a, { locked = false, size = 72 } = {}) {
     <svg viewBox="0 0 100 100" aria-hidden="true"><path class="b-out" d="M50 4 89 27v46L50 96 11 73V27z"/><path class="b-in" d="M50 13 81 31v38L50 87 19 69V31z"/></svg>
     <span class="b-ic">${icon(locked ? 'lock' : a.icon)}</span></span>`;
 }
-export function levelPill(lv) { return lv ? html`<span class="pill pill-level">${icon('mountain')}${tx(lv)}</span>` : ''; }
+export function levelPill(lv) { return lv ? html`<span class="pill pill-level">${tx(lv)}</span>` : ''; }
 export const userLink = u => html`<a class="ulink" href="#/u/${u.id}">${avatar(u, 28)}<span>${u.name}</span></a>`;
 
 export function toast(msg, kind = 'ok') {
   const el = document.createElement('div');
   el.className = `toast ${kind}`;
   el.setAttribute('role', kind === 'err' ? 'alert' : 'status');
-  el.textContent = msg;
+  el.textContent = latin(msg);
   document.getElementById('toasts').appendChild(el);
   requestAnimationFrame(() => el.classList.add('show'));
   setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 300); }, 3200);
 }
 
 export function modal(content, { wide = false, onClose } = {}) {
-  const wrap = document.createElement('div');
+  const wrap = document.createElement('div'), from = document.activeElement;
   wrap.className = 'modal-wrap';
   wrap.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true"><button class="icon-btn modal-x" aria-label="${esc(t('close'))}">${icon('x')}</button><div class="modal-body"></div></div>`;
   const body = wrap.querySelector('.modal-body');
   body.innerHTML = String(content);
-  const close = () => { wrap.classList.remove('show'); setTimeout(() => wrap.remove(), 200); document.removeEventListener('keydown', onKey); onClose && onClose(); };
-  const onKey = e => { if (e.key === 'Escape') close(); };
+  const close = () => { wrap.classList.remove('show'); setTimeout(() => wrap.remove(), 200); document.removeEventListener('keydown', onKey); if (from && from.isConnected) from.focus({ preventScroll: true }); onClose && onClose(); };
+  const onKey = e => {
+    if (e.key === 'Escape') return close();
+    if (e.key !== 'Tab') return;
+    // Keep the keyboard inside the dialog.
+    const all = [...wrap.querySelectorAll('a[href], button, input, select, textarea')].filter(x => !x.disabled && x.offsetParent), first = all[0], last = all[all.length - 1];
+    if (!all.length) return;
+    if (!wrap.contains(document.activeElement) || (e.shiftKey ? document.activeElement === first : document.activeElement === last)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+  };
   wrap.addEventListener('click', e => { if (e.target === wrap || e.target.closest('.modal-x')) close(); });
   document.addEventListener('keydown', onKey);
   document.body.appendChild(wrap);
@@ -201,7 +213,7 @@ export async function act(btn, fn, okMsg) {
 }
 
 export const loading = () => html`<div class="state loading" aria-busy="true"><span class="sk"></span><span class="sk"></span><span class="sk short"></span></div>`;
-export const empty = (msg, actionHtml) => html`<div class="state empty">${icon('sparkle')}<p>${msg}</p>${actionHtml || ''}</div>`;
+export const empty = (msg, actionHtml) => html`<div class="state empty">${icon('clipboard')}<p>${msg}</p>${actionHtml || ''}</div>`;
 export const errorBox = e => html`<div class="state error">${icon('x')}<p>${errorText(e)}</p><button class="btn ghost" onclick="location.reload()">${t('retry')}</button></div>`;
 
 export function formData(form) {

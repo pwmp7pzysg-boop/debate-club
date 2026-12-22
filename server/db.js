@@ -83,6 +83,23 @@ CREATE TABLE IF NOT EXISTS bookings (
 CREATE UNIQUE INDEX IF NOT EXISTS one_booking_per_role ON bookings(meeting_role_id) WHERE status IN ('pending','confirmed','completed');
 CREATE UNIQUE INDEX IF NOT EXISTS one_role_per_member ON bookings(meeting_id, user_id) WHERE status IN ('pending','confirmed','completed');
 
+-- The random split into two teams. A draft is seen only by the people running the session; 'teams' keeps who was drawn where.
+CREATE TABLE IF NOT EXISTS verdicts (
+  meeting_id INTEGER PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+  winner TEXT NOT NULL CHECK (winner IN ('prop','opp')),
+  best_user_id INTEGER REFERENCES users(id),
+  reason TEXT NOT NULL DEFAULT '',
+  decided_by INTEGER NOT NULL REFERENCES users(id),
+  decided_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS team_draws (
+  meeting_id INTEGER PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('draft','published')),
+  teams TEXT NOT NULL, version TEXT NOT NULL, draws INTEGER NOT NULL DEFAULT 1,
+  drawn_by INTEGER REFERENCES users(id), drawn_at TEXT NOT NULL,
+  published_by INTEGER REFERENCES users(id), published_at TEXT
+);
+
 CREATE TABLE IF NOT EXISTS points (
   id INTEGER PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id),
@@ -198,46 +215,67 @@ const LEVELS = [
   [1000, 'Legend', 'الأسطورة'],
 ];
 
-// The only officially recognised roles. kind: speaker | judge | leadership | coordination | president
+// The club's session roles. kind: speaker | judge | leadership | coordination | president.
+// The sixth value says whether a member books the place directly. The seats of the two teams are filled by the draw, the chief judge by appointment.
 const ROLES = [
   ['president', 'Club President', 'رئيس النادي', 'leadership', null, 0, 'president',
     'Opens the session, welcomes guests and announces the results.', 'يفتتح الجلسة ويرحّب بالضيوف ويعلن النتائج والختام.'],
-  ['lightning_leader', 'Lightning Debate Leader', 'رئيس المناظرات السريعة', 'leadership', 'other_role', 1, 'leadership',
-    'Runs the impromptu round: picks the debaters, announces the topic, 90 seconds of preparation.', 'يدير فقرة المناظرات السريعة: يختار المتناظرين ويعلن الموضوع، و٩٠ ثانية للتحضير.'],
-  ['chief_judge', 'Chief Judge', 'رئيس المحكمين', 'leadership', 'judge', 1, 'judge',
-    'Leads the adjudication of the main debate and delivers the official decision with the reasons for it.', 'يقود تحكيم المناظرة الرئيسية ويعلن القرار الرسمي مع شرح أسباب الاختيار.'],
-  ['moderator', 'Session Moderator', 'مدير الجلسة', 'leadership', 'other_role', 1, 'leadership',
-    'Explains the route, introduces the role holders, announces the motion and keeps the session on time.', 'يشرح مسار الجلسة ويقدّم أصحاب الأدوار ويعلن القضية ويضبط سير الجلسة.'],
-  ['prop_1', 'Proposition Speaker 1', 'متحدث الموالاة ١', 'proposition', 'prop_speaker', 1, 'speaker',
-    'Defines the motion and builds the case.', 'التعريف وبناء الحجج.'],
-  ['prop_2', 'Proposition Speaker 2', 'متحدث الموالاة ٢', 'proposition', 'prop_speaker', 1, 'speaker',
-    'Rebuts the opposition and supports the team.', 'التفنيد وتدعيم الفريق.'],
-  ['prop_3', 'Proposition Speaker 3', 'متحدث الموالاة ٣', 'proposition', 'prop_speaker', 1, 'speaker',
-    'Full rebuttal and summary of the position.', 'التفنيد الشامل وتلخيص الموقف.'],
-  ['opp_1', 'Opposition Speaker 1', 'متحدث المعارضة ١', 'opposition', 'opp_speaker', 1, 'speaker',
-    'Refutes the proposition and builds the case against.', 'نقض الموالاة وبناء الرفض.'],
-  ['opp_2', 'Opposition Speaker 2', 'متحدث المعارضة ٢', 'opposition', 'opp_speaker', 1, 'speaker',
-    'Rebuttal and support for the case against.', 'التفنيد ودعم الرفض.'],
-  ['opp_3', 'Opposition Speaker 3', 'متحدث المعارضة ٣', 'opposition', 'opp_speaker', 1, 'speaker',
-    'Settles the clash with a comprehensive reply.', 'حسم النزاع والرد الشامل.'],
-  ['judge_evaluator', 'Judge and General Evaluator', 'محكم ومقيم عام', 'judging', 'judge', 1, 'judge',
-    'Judges the main debate and gives the general evaluation of the whole session.', 'يحكّم المناظرة الرئيسية ويقدّم التقييم العام للجلسة كاملة.'],
-  ['coordinator', 'Time, Venue, Registration and Vote Collection Coordinator', 'منسق الوقت والقاعة والتسجيل وتجميع الأصوات', 'judging', 'other_role', 1, 'coordination',
-    'One combined role: keeps time with signals and the bell, prepares the hall, registers attendance and collects the votes.', 'دور واحد مدمج: ضبط الوقت بالإشارات والجرس، تجهيز القاعة، تسجيل الحضور، وتجميع الأصوات.'],
+  ['moderator', 'Session Manager', 'مدير الجلسة', 'leadership', 'other_role', 1, 'leadership',
+    'Runs the session, draws the teams and stands in for the club president when needed.', 'يدير الجلسة ويسحب الفرق، وينوب عن رئيس النادي عند الحاجة.'],
+  ['coordinator', 'Timekeeper', 'منسق الوقت', 'judging', 'other_role', 1, 'coordination',
+    'Keeps every speech on time with signals and the bell.', 'يضبط وقت كل كلمة بالإشارات والجرس.'],
+  ['lightning_leader', 'Lightning Debates Leader', 'قائد المناظرات السريعة', 'leadership', 'other_role', 1, 'leadership',
+    'Runs the lightning debates: picks the debaters and announces the topic.', 'يدير المناظرات السريعة: يختار المتناظرين ويعلن الموضوع.'],
+  ['vote_counter', 'Vote Counter', 'عداد الأصوات', 'judging', 'other_role', 1, 'coordination',
+    'Collects and counts the votes of the audience.', 'يجمع أصوات الجمهور ويعدّها.'],
+  ['debater_1', 'Debater', 'متناظر', 'leadership', 'prop_speaker', 1, 'speaker', 'Joins one of the two teams of three. The teams are drawn at random on the day.', 'ينضم إلى أحد الفريقين. تُسحب الفرق عشوائياً يوم الجلسة.'],
+  ['debater_2', 'Debater', 'متناظر', 'leadership', 'prop_speaker', 1, 'speaker', 'Joins one of the two teams of three. The teams are drawn at random on the day.', 'ينضم إلى أحد الفريقين. تُسحب الفرق عشوائياً يوم الجلسة.'],
+  ['debater_3', 'Debater', 'متناظر', 'leadership', 'prop_speaker', 1, 'speaker', 'Joins one of the two teams of three. The teams are drawn at random on the day.', 'ينضم إلى أحد الفريقين. تُسحب الفرق عشوائياً يوم الجلسة.'],
+  ['debater_4', 'Debater', 'متناظر', 'leadership', 'prop_speaker', 1, 'speaker', 'Joins one of the two teams of three. The teams are drawn at random on the day.', 'ينضم إلى أحد الفريقين. تُسحب الفرق عشوائياً يوم الجلسة.'],
+  ['debater_5', 'Debater', 'متناظر', 'leadership', 'prop_speaker', 1, 'speaker', 'Joins one of the two teams of three. The teams are drawn at random on the day.', 'ينضم إلى أحد الفريقين. تُسحب الفرق عشوائياً يوم الجلسة.'],
+  ['debater_6', 'Debater', 'متناظر', 'leadership', 'prop_speaker', 1, 'speaker', 'Joins one of the two teams of three. The teams are drawn at random on the day.', 'ينضم إلى أحد الفريقين. تُسحب الفرق عشوائياً يوم الجلسة.'],
+  ['chief_judge', 'Chief Judge', 'رئيس المحكمين', 'judging', 'judge', 1, 'judge',
+    'Leads the judges and announces the official decision with the reasons for it.', 'يقود المحكمين ويعلن القرار الرسمي مع أسباب الاختيار.'],
+  ['judge_1', 'Judge', 'محكم', 'judging', 'judge', 1, 'judge', 'Judges the main debate and gives feedback to the speakers.', 'يحكّم المناظرة الرئيسية ويقدّم ملاحظاته للمتناظرين.'],
+  ['judge_2', 'Judge', 'محكم', 'judging', 'judge', 1, 'judge', 'Judges the main debate and gives feedback to the speakers.', 'يحكّم المناظرة الرئيسية ويقدّم ملاحظاته للمتناظرين.'],
+  ['judge_3', 'Judge', 'محكم', 'judging', 'judge', 1, 'judge', 'Judges the main debate and gives feedback to the speakers.', 'يحكّم المناظرة الرئيسية ويقدّم ملاحظاته للمتناظرين.'],
+  ['prop_1', 'Debater, Proposition team', 'متناظر في فريق الموالاة', 'proposition', 'prop_speaker', 0, 'speaker', 'Joins one of the two teams of three. The teams are drawn at random on the day.', 'ينضم إلى أحد الفريقين. تُسحب الفرق عشوائياً يوم الجلسة.'],
+  ['prop_2', 'Debater, Proposition team', 'متناظر في فريق الموالاة', 'proposition', 'prop_speaker', 0, 'speaker', 'Joins one of the two teams of three. The teams are drawn at random on the day.', 'ينضم إلى أحد الفريقين. تُسحب الفرق عشوائياً يوم الجلسة.'],
+  ['prop_3', 'Debater, Proposition team', 'متناظر في فريق الموالاة', 'proposition', 'prop_speaker', 0, 'speaker', 'Joins one of the two teams of three. The teams are drawn at random on the day.', 'ينضم إلى أحد الفريقين. تُسحب الفرق عشوائياً يوم الجلسة.'],
+  ['opp_1', 'Debater, Opposition team', 'متناظر في فريق المعارضة', 'opposition', 'opp_speaker', 0, 'speaker', 'Joins one of the two teams of three. The teams are drawn at random on the day.', 'ينضم إلى أحد الفريقين. تُسحب الفرق عشوائياً يوم الجلسة.'],
+  ['opp_2', 'Debater, Opposition team', 'متناظر في فريق المعارضة', 'opposition', 'opp_speaker', 0, 'speaker', 'Joins one of the two teams of three. The teams are drawn at random on the day.', 'ينضم إلى أحد الفريقين. تُسحب الفرق عشوائياً يوم الجلسة.'],
+  ['opp_3', 'Debater, Opposition team', 'متناظر في فريق المعارضة', 'opposition', 'opp_speaker', 0, 'speaker', 'Joins one of the two teams of three. The teams are drawn at random on the day.', 'ينضم إلى أحد الفريقين. تُسحب الفرق عشوائياً يوم الجلسة.'],
+  // Kept for the history of sessions held before the three-judge panel.
+  ['judge_evaluator', 'Judge and General Evaluator', 'محكم ومقيم عام', 'judging', 'judge', 0, 'judge', 'Judges the main debate and gives feedback to the speakers.', 'يحكّم المناظرة الرئيسية ويقدّم ملاحظاته للمتناظرين.'],
 ];
+const RETIRED = ['judge_evaluator'];
+
+// What members see and book: one card per role, with its number of places.
+const range = (k, n) => Array.from({ length: n }, (_, i) => `${k}_${i + 1}`);
+const CARDS = [
+  { key: 'president', cap: 1, slots: ['president'], seats: [] },
+  { key: 'moderator', cap: 1, slots: ['moderator'], seats: [] },
+  { key: 'coordinator', cap: 1, slots: ['coordinator'], seats: [] },
+  { key: 'lightning_leader', cap: 1, slots: ['lightning_leader'], seats: [] },
+  { key: 'vote_counter', cap: 1, slots: ['vote_counter'], seats: [] },
+  { key: 'debater', cap: 6, slots: range('debater', 6), seats: [...range('prop', 3), ...range('opp', 3)] },
+  // Three judges in all: one chief and two others. judge_3 is the spare seat used while two judges swap places.
+  { key: 'chief_judge', cap: 1, slots: ['chief_judge'], seats: [] },
+  { key: 'judge', cap: 2, slots: range('judge', 2), seats: ['judge_3', 'judge_evaluator'] },
+].map(c => { const r = ROLES.find(x => x[0] === c.slots[0]); return Object.assign(c, { en: r[1], ar: r[2], duty: [r[7], r[8]] }); });
 
 // [key, en, ar, desc_en, desc_ar, icon, color, auto_type, auto_n]
 const AWARDS = [
   ['first_debate', 'First Debate', 'أول مناظرة', 'Completed a first speaker role.', 'أكمل أول دور كمتحدث.', 'mic', 'brand', 'speaker_roles', 1],
   ['first_judging', 'First Judging Experience', 'أول تجربة تحكيم', 'Completed a first judging role.', 'أكمل أول دور تحكيم.', 'gavel', 'navy', 'judge_roles', 1],
   ['first_leadership', 'First Leadership Role', 'أول دور قيادي', 'Completed a first leadership role.', 'أكمل أول دور قيادي.', 'crown', 'navy', 'leadership_roles', 1],
-  ['best_speaker', 'Best Speaker', 'أفضل متحدث', 'Named best speaker of a meeting.', 'أفضل متحدث في اجتماع.', 'star', 'gold', null, null],
-  ['best_rebuttal', 'Best Rebuttal', 'أفضل تفنيد', 'Delivered the best rebuttal of a meeting.', 'قدّم أفضل تفنيد في اجتماع.', 'shield', 'accent', null, null],
+  ['best_speaker', 'Best Speaker', 'أفضل متحدث', 'Named best speaker of a meeting.', 'أفضل متحدث في جلسة.', 'star', 'gold', null, null],
+  ['best_rebuttal', 'Best Rebuttal', 'أفضل تفنيد', 'Delivered the best rebuttal of a meeting.', 'قدّم أفضل تفنيد في جلسة.', 'shield', 'accent', null, null],
   ['best_impromptu', 'Best Impromptu Speaker', 'أفضل متناظر سريع', 'Won the lightning debate.', 'فاز في المناظرة السريعة.', 'zap', 'brand', null, null],
   ['outstanding_judge', 'Outstanding Judge', 'محكّم متميز', 'Recognised for outstanding judging.', 'تقدير على تحكيم متميز.', 'scale', 'navy', null, null],
-  ['club_ambassador', 'Club Ambassador', 'سفير النادي', 'Recruited 3 new registered members.', 'استقطب ٣ أعضاء جدد مسجلين.', 'users', 'accent', 'recruits', 3],
-  ['rising_star', 'Rising Star', 'نجم صاعد', 'Reached 150 points.', 'وصل إلى ١٥٠ نقطة.', 'sparkle', 'gold', 'points', 150],
-  ['consistent', 'Consistent Contributor', 'مساهم دائم', 'Completed roles in 5 meetings.', 'أكمل أدواراً في ٥ اجتماعات.', 'calendar', 'brand', 'meetings', 5],
+  ['club_ambassador', 'Club Ambassador', 'سفير النادي', 'Recruited 3 new registered members.', 'استقطب 3 أعضاء جدد مسجلين.', 'users', 'accent', 'recruits', 3],
+  ['rising_star', 'Rising Star', 'نجم صاعد', 'Reached 150 points.', 'وصل إلى 150 نقطة.', 'sparkle', 'gold', 'points', 150],
+  ['consistent', 'Consistent Contributor', 'مساهم دائم', 'Completed roles in 5 meetings.', 'أكمل أدواراً في 5 جلسات.', 'calendar', 'brand', 'meetings', 5],
   ['summit', 'Mountain Summit', 'قمة الجبل', 'Reached the top level.', 'وصل إلى أعلى مستوى.', 'flag', 'gold', 'top_level', 1],
   ['champion', 'Club Champion', 'بطل النادي', 'The club’s highest recognition.', 'أعلى تكريم في النادي.', 'trophy', 'gold', null, null],
 ];
@@ -257,8 +295,53 @@ function open(file) {
   const db = new DatabaseSync(file);
   db.exec('PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
+  const has = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col);
+  // verified: an admin has checked who took this place. Booking is instant; opening private files still waits for this.
+  if (!has('bookings', 'verified')) db.exec("ALTER TABLE bookings ADD COLUMN verified INTEGER NOT NULL DEFAULT 0; UPDATE bookings SET verified = 1 WHERE status IN ('confirmed','completed')");
+  if (!has('meetings', 'acting_booking_id')) db.exec('ALTER TABLE meetings ADD COLUMN acting_booking_id INTEGER');
   seed(db);
+  transaction(db, () => { newRoles(db); chiefRole(db); })();
   return db;
+}
+
+// Once per database: give the sessions still to come the new places, and move bookings made under the old roles into them.
+function newRoles(db) {
+  if (db.prepare("SELECT 1 FROM settings WHERE key = 'roles_version'").get()) return;
+  const today = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+  for (const m of db.prepare("SELECT id, date FROM meetings WHERE status = 'scheduled'").all()) {
+    addMeetingRoles(db, m.id);
+    if (m.date < today) continue;
+    const slot = k => db.prepare('SELECT id FROM meeting_roles WHERE meeting_id = ? AND role_key = ?').get(m.id, k).id;
+    const old = db.prepare(`SELECT b.id, mr.role_key FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id
+      WHERE b.meeting_id = ? AND b.status IN ('pending','confirmed') AND (mr.role_key LIKE 'prop\\__' ESCAPE '\\' OR mr.role_key LIKE 'opp\\__' ESCAPE '\\' OR mr.role_key = 'judge_evaluator') ORDER BY b.id`).all(m.id);
+    const done = db.prepare("SELECT 1 FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id WHERE b.meeting_id = ? AND b.status = 'completed' AND mr.role_key GLOB '*p_[123]'").get(m.id);
+    let n = 0;
+    for (const b of old) {
+      if (b.role_key === 'judge_evaluator') db.prepare('UPDATE bookings SET meeting_role_id = ? WHERE id = ?').run(slot('judge_1'), b.id);
+      else if (!done) db.prepare('UPDATE bookings SET meeting_role_id = ? WHERE id = ?').run(slot(`debater_${++n}`), b.id);
+    }
+  }
+  // The club writes numbers as 0-9.
+  for (const a of db.prepare('SELECT id, desc_ar FROM awards').all()) {
+    const d = String(a.desc_ar || '').replace(/[\u0660-\u0669]/g, c => c.charCodeAt(0) & 15);
+    if (d !== (a.desc_ar || '')) db.prepare('UPDATE awards SET desc_ar = ? WHERE id = ?').run(d, a.id);
+  }
+  db.prepare("INSERT INTO settings (key, value) VALUES ('roles_version', '2')").run();
+}
+
+// Once per database: the panel used to be three equal judges, one of them named chief later. Now the chief is a place of its own,
+// so in sessions still to come a third judge moves to a free judge's place, or to the chief's place if that is the free one.
+function chiefRole(db) {
+  if (db.prepare("SELECT value FROM settings WHERE key = 'roles_version'").get().value !== '2') return;
+  const today = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
+  for (const m of db.prepare("SELECT id FROM meetings WHERE status = 'scheduled' AND date >= ?").all(today)) {
+    const seat = k => db.prepare(`SELECT mr.id, b.id AS booking FROM meeting_roles mr LEFT JOIN bookings b ON b.meeting_role_id = mr.id AND b.status IN ('pending','confirmed','completed')
+      WHERE mr.meeting_id = ? AND mr.role_key = ?`).get(m.id, k);
+    const third = seat('judge_3'), to = ['judge_1', 'judge_2', 'chief_judge'].map(seat).find(x => x && !x.booking);
+    if (third?.booking && to) db.prepare("UPDATE bookings SET meeting_role_id = ? WHERE id = ? AND status <> 'completed'").run(to.id, third.booking);
+  }
+  for (const a of AWARDS) for (const old of [a[4].replace('جلسات', 'اجتماعات').replace('جلسة', 'اجتماع')]) if (old !== a[4]) db.prepare('UPDATE awards SET desc_ar = ? WHERE key = ? AND desc_ar = ?').run(a[4], a[0], old);
+  db.prepare("UPDATE settings SET value = '3' WHERE key = 'roles_version'").run();
 }
 
 function now() { return new Date().toISOString(); }
@@ -301,7 +384,7 @@ function seed(db) {
 function addMeetingRoles(db, meetingId) {
   const president = db.prepare("SELECT value FROM settings WHERE key = 'president_name'").get().value;
   const ins = db.prepare('INSERT OR IGNORE INTO meeting_roles (meeting_id, role_key, fixed_name) VALUES (?, ?, ?)');
-  for (const r of ROLES) ins.run(meetingId, r[0], r[0] === 'president' ? president : null);
+  for (const r of ROLES) if (!RETIRED.includes(r[0])) ins.run(meetingId, r[0], r[0] === 'president' ? president : null);
 }
 
 // node:sqlite has no transaction helper; this wraps a function in BEGIN/COMMIT.
@@ -313,4 +396,4 @@ function transaction(db, fn) {
   };
 }
 
-module.exports = { open, now, transaction, addMeetingRoles };
+module.exports = { open, now, transaction, addMeetingRoles, CARDS };

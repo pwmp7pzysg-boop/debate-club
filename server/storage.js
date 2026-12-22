@@ -75,8 +75,9 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
   const tournamentOf = t => t.tournament_id ? db.prepare('SELECT * FROM tournaments WHERE id = ?').get(t.tournament_id) : null;
   const userOf = id => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   // The role a member really holds in a debate: only approved bookings count.
-  const roleIn = (meetingId, uid) => meetingId && db.prepare(`SELECT rt.key, rt.kind FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN role_types rt ON rt.key = mr.role_key
-    WHERE b.meeting_id = ? AND b.user_id = ? AND b.status IN ('confirmed','completed')`).get(meetingId, uid) || null;
+  // Booking is instant, so a place opens private files only after an admin has approved who took it.
+  const roleIn = (meetingId, uid, any) => meetingId && db.prepare(`SELECT rt.key, rt.kind FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN role_types rt ON rt.key = mr.role_key
+    WHERE b.meeting_id = ? AND b.user_id = ? AND b.status IN ('confirmed','completed')${any ? '' : ' AND b.verified = 1'}`).get(meetingId, uid) || null;
   const AREA = { 'debate-results': 'reports', 'certificates': 'awards' };
   function manages(u, t) {
     if (isSuper(u)) return true;
@@ -84,7 +85,7 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
     if (t.scope === 'tournament') return !!t.tournament_id && arena.canEdit(tournamentOf(t), u);
     if (t.scope !== 'meeting' || !t.meeting_id || !L.hasArea(u, AREA[t.bucket] || 'meetings')) return false;
     // An admin who debates in this meeting must not see its judging papers or the other side's evidence.
-    return !(['judging-reports', 'debate-evidence'].includes(t.bucket) && roleIn(t.meeting_id, u.id)?.kind === 'speaker');
+    return !(['judging-reports', 'debate-evidence'].includes(t.bucket) && roleIn(t.meeting_id, u.id, true)?.kind === 'speaker');
   }
   // Results are final once the meeting is marked completed or the tournament finished.
   const isFinal = t => meetingOf(t)?.status === 'completed' || tournamentOf(t)?.status === 'finished';
@@ -108,6 +109,8 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
     const rows = [], m = meetingOf(t), c = tournamentOf(t);
     if (m) {
       rows.push(['الاجتماع', m.title_ar, m.date], ['القضية', m.topic, ''], ['النتائج', m.results, '']);
+      const v = db.prepare('SELECT v.*, u.name FROM verdicts v LEFT JOIN users u ON u.id = v.best_user_id WHERE v.meeting_id = ?').get(m.id);
+      if (v) rows.push(['قرار المحكمين', v.winner === 'prop' ? 'فريق الموالاة' : 'فريق المعارضة', v.name || ''], ['أسباب القرار', v.reason, '']);
       for (const p of db.prepare("SELECT * FROM polls WHERE meeting_id = ? AND status = 'published' ORDER BY sort, id").all(m.id))
         for (const o of db.prepare('SELECT o.label, COUNT(v.id) AS n FROM poll_options o LEFT JOIN poll_votes v ON v.option_id = o.id WHERE o.poll_id = ? GROUP BY o.id ORDER BY n DESC, o.sort, o.id').all(p.id)) rows.push([p.title_ar, o.label, o.n]);
       for (const a of db.prepare('SELECT a.name_ar, u.name FROM user_awards ua JOIN awards a ON a.id = ua.award_id JOIN users u ON u.id = ua.user_id WHERE ua.meeting_id = ? ORDER BY ua.id').all(m.id)) rows.push(['تكريم: ' + a.name_ar, a.name, '']);

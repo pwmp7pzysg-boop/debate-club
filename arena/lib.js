@@ -35,7 +35,7 @@ const ERR = {
   only_last_round: 'يمكن حذف الجولة الأخيرة فقط.', too_many: 'العدد أكبر من المسموح.', unauthorized: 'سجّل الدخول بحساب النادي أولاً.', forbidden: 'ليست لديك صلاحية.',
   score_incomplete: 'أدخل درجتي الفريقين معاً، أو اتركهما فارغتين.', invalid_score: 'الدرجة خارج النطاق المسموح.', duplicate_judge: 'يوجد حكم بهذا الاسم. اكتب الاسم كاملاً.',
   match_decided: 'سُجّلت نتيجة هذه المباراة مسبقاً.', tournament_finished: 'البطولة منتهية. أعد فتحها أولاً.', same_team: 'اختر اسمين مختلفين للفريقين.',
-  invalid_sec: 'مدة كل فقرة بين نصف دقيقة و٦٠ دقيقة.',
+  invalid_sec: 'مدة كل فقرة بين نصف دقيقة و60 دقيقة.',
   missing_text: 'اكتب نص القضية.', missing_name: 'اكتب الاسم.', missing_judge: 'اكتب اسم الحكم.', invalid_speeches: 'راجع فقرات المناظرة.', busy: 'كل الرموز مشغولة الآن. حاول بعد دقيقة.',
 };
 export function errText(e) {
@@ -118,7 +118,7 @@ export function addRecent(item) {
 }
 
 // ---------- formatting ----------
-const AR = new Intl.NumberFormat('ar-EG');
+const AR = new Intl.NumberFormat('ar-EG-u-nu-latn');
 export const n = x => AR.format(x || 0);
 export function clock(sec) {
   const neg = sec < 0; const s = Math.abs(Math.round(sec));

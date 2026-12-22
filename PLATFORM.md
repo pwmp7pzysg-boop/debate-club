@@ -15,7 +15,7 @@ Open <http://localhost:8000> in Safari. **The first account created becomes the 
 
 - Data: `site/data/club.db` (SQLite) and uploaded photos in `site/data/uploads/`. Back up the whole `data` folder.
 - Settings: `PORT=8080 node server/server.js` changes the port. `CLUB_DATA=/path` moves the data folder.
-- Tests: `node tests/journey.mjs` runs the full member and admin journey (128 checks), `node tests/arena.mjs` tests ميدان الحجة (86 checks), and `node tests/audit.mjs` sends invalid, duplicate, simultaneous and unauthorised requests straight to the API (180 checks). `node tests/storage.mjs` tests file storage, permissions, links and backup (168 checks). `node tests/hosting.mjs` runs the site as a host would, with a separate data disk, a setup code and restarts (30 checks). All use a throwaway database. They don't click through the pages, so check those in a browser after changing the front end.
+- Tests: six suites in `tests/`, each run with `node tests/<name>.mjs`: `sessions` (roles, booking, teams, judges' decision, notifications), `journey` (member and admin journey), `arena`, `audit` (invalid, duplicate, simultaneous and unauthorised requests), `storage` and `hosting`. All use a throwaway database. They don't click through the pages, so check those in a browser after changing the front end.
 
 ## Put it online
 
@@ -34,10 +34,13 @@ Open <http://localhost:8000> in Safari. **The first account created becomes the 
 
 | Page | Address |
 |---|---|
-| Home, My Profile, Upcoming Meetings, Book a Role | `#/`, `#/profile`, `#/meetings`, `#/book` |
-| Achievement Mountain, Awards & Badges, Leaderboard | `#/mountain`, `#/awards`, `#/leaderboard` |
-| Members Directory, Community Activity, Invite a Friend | `#/members`, `#/activity`, `#/invite` |
-| Debate History, Notifications, Voting | `#/history`, `#/notifications`, `#/vote/<meeting>` |
+| **الرئيسية**: next session, my booking, shortcuts, announcements | `#/` |
+| **الجلسات**: upcoming (with roles to book) and past; one session's workspace | `#/sessions`, `#/sessions/past`, `#/book/<session>`, `#/history/<session>` |
+| **أدوات المناظرة**: timer, voting, judging, rapid debates, arena, guide | `#/tools` |
+| **المجتمع**: members, activity, leaderboard | `#/community/members`, `/activity`, `/leaderboard` |
+| **ملفي**: portfolio, upcoming role, Achievement Mountain, records, documents | `#/profile` |
+| Reached from those: club mountain, all awards, invite, voting | `#/mountain`, `#/awards`, `#/invite`, `#/vote/<session>` |
+| Notifications (the bell) | `#/notifications` |
 | Debate Timer (no sign-in needed) | `#/timer` |
 | Audience voting link (guests allowed) | `#/poll/<poll>` |
 | Winner reveal for the big screen (admins) | `#/reveal/<meeting>` |
@@ -47,7 +50,21 @@ Open <http://localhost:8000> in Safari. **The first account created becomes the 
 
 ## How the main flows work
 
-**Booking.** A member books one open role per meeting and it becomes *pending*. An admin with the Bookings area approves it, and the member's name and photo appear on the board. Members can cancel until 24 hours before the meeting; this is a setting. After the meeting, the admin marks each role **Done**, which awards the points, or **No-show**. Admins can also assign or reassign a role directly.
+**Booking.** Every role of a session is a row on الجلسات, and can be booked from الرئيسية and ملفي too. All three read and write the same bookings (`server/booking.js`) and refresh every 8 seconds. One tap on **احجز** books a place and confirms it at once. Visitors see the schedule and the number of free places, but no member names; if they tap a role, it is booked as soon as they sign in. A member holds one role per session. Bookings can be cancelled until 24 hours before the session (a setting), or within an hour of booking if the session hasn't started. After the session, an admin marks each role **Done**, which awards the points, or **No-show**. Admins can also assign or reassign a role. Because booking is instant, a role opens the session's private files only after an admin presses **Allow file access** (`bookings.verified`).
+
+**Teams.** Members book *متناظر* without choosing a team. On the day, the session manager (or a Bookings admin) draws two teams of three at random, may draw again, then confirms. Only then does anyone else see them. Each debater is notified, and `#/teams/<id>` announces the names one by one. Announced teams are final for the session manager; a Bookings admin can undo them until a debater is marked Done. Needs exactly six debaters.
+
+**Judges.** One رئيس المحكمين and two محكم, each booked separately. The session manager or a Bookings admin can make a judge the chief; the two change places.
+
+**Judges' decision.** Once the teams are announced and a Bookings admin has approved the chief judge's booking, the chief judge can announce the winning team, the best official speaker and the reasons on the session's page. It is final; a Sessions admin can reopen it, and both are in the audit log. It is a record: it changes no scores, votes or points.
+
+**Vote counter.** On the day, once approved, عداد الأصوات can open and close that session's votes and see the count. Announcing the results stays with a Voting admin or the acting session manager.
+
+**Standing in for the president.** On the day, the session manager can take this on for that session: they can create, open, close and announce its votes. It gives no other admin rights, and the club owner is told.
+
+**Design.** Colours, type and radii live in `project/tokens.json`; `python3 build.py` writes `tokens.css`. Navy for structure, orange for actions, gold for achievements only.
+
+**Numbers.** Always 0–9. Format through `num`, `fmtDate` or `locale()` in `app/core.js`.
 
 **Points.** Points are only awarded by an admin action, and each activity can be rewarded once (the database enforces this). Admins cannot approve their own points; the super admin can.
 
@@ -71,20 +88,19 @@ Values can be changed by the super admin.
 4. Publish the result to members, and optionally give the linked award.
 
 **Roles.** The roles are the official ones only:
-- Club President (fixed: لولوه البلوشي)
-- Lightning Debate Leader
-- Chief Judge
-- Session Moderator
-- Proposition Speakers 1–3
-- Opposition Speakers 1–3
-- Judge and General Evaluator
-- the single combined Time, Venue, Registration and Vote Collection Coordinator
+- رئيس النادي, permanent (لولوه البلوشي), not bookable
+- مدير الجلسة: 1
+- منسق الوقت: 1
+- قائد المناظرات السريعة: 1
+- عداد الأصوات: 1
+- متناظر: 6, drawn into two teams of 3 on the day
+- محكم: 3, one of them رئيس المحكمين
 
 **Admins.** Only the super admin appoints admins and chooses their areas: members, meetings, bookings, voting, points and referrals, awards, reports, announcements. Every admin action is written to an audit log that cannot be edited.
 
 ## ميدان الحجة (`/arena`)
 
-The debate tool, in the club's colours (navy, terracotta, cream) and font. Its home page lists the next meeting's roles and the points table straight from the club site; booking happens there. **New debate** can fill in the confirmed speakers. It is Arabic-only, built for phones first, with a bottom bar on phones and a side menu on laptops. It uses the same accounts as the club.
+The debate tool, in the club's colours (navy, burnt orange, white) and font. Its home page lists the next meeting's roles and the points table straight from the club site; booking happens there. **New debate** can fill in the confirmed speakers. It is Arabic-only, built for phones first, with a bottom bar on phones and a side menu on laptops. It uses the same accounts as the club.
 
 - **New debate:** set the two teams, run a coin toss (قرعة) to pick sides, choose the motion (typed, from the bank, or random) and the format (the club format, a two-speaker format, or a quick one; every speech can be edited). Press start.
 - **Phone ↔ laptop:** the laptop shows a 4-digit code. On the phone, open `/arena` → **انضم برمز** → enter the code → **جهاز التحكم**, then press **اسمح** on the laptop when both screens show the same two-digit number. The code alone gives no control; it lets people watch or judge. Start, pause, next speech and ±30 s update the laptop instantly. Both devices must reach the same address. When running locally, use the Mac's network address (for example `http://192.168.x.x:8000/arena`), not `localhost`.

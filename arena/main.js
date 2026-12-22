@@ -12,7 +12,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme
 const NAV = [
   { href: '#/', ic: 'home', label: 'الرئيسية', key: '' },
   { href: '#/new', ic: 'plus', label: 'مناظرة جديدة', key: 'new' },
-  { href: '/#/book', ic: 'users', label: 'احجز دورك', key: 'book' },
+  { href: '/#/sessions', ic: 'users', label: 'احجز دورك', key: 'book' },
   { href: '#/motions', ic: 'bank', label: 'بنك القضايا', key: 'motions' },
   { href: '#/timer', ic: 'timer', label: 'مؤقت سريع', key: 'timer' },
   { href: '#/join', ic: 'link', label: 'انضم برمز', key: 'join' },
@@ -39,6 +39,7 @@ function shell(head) {
       <nav class="side-nav">${NAV.map(i => html`<a href="${i.href}" class="${i.key === head ? 'on' : ''}" ${i.key === head ? raw('aria-current="page"') : ''}>${icon(i.ic)}<span>${i.label}</span></a>`)}
         ${canModerate() ? html`<a href="#/motions/review" class="${head === 'review' ? 'on' : ''}">${icon('check')}<span>مراجعة القضايا</span></a>` : ''}</nav>
       <a class="side-club" href="${me ? '/#/' : '/#/register'}">${icon(me ? 'user' : 'users')}<span>${me ? html`<b>${me.name}</b><small>حسابي في النادي</small>` : html`<b>انضم إلى نادي صناع الحجة</b><small>سجّل عضويتك</small>`}</span></a>
+      ${me ? '' : html`<a class="btn gold side-in" href="/#/login">تسجيل الدخول</a>`}
     </aside>
     <main id="view" class="view" tabindex="-1"></main>
     <nav class="bnav" aria-label="التنقل">${TABS.map(i => {
@@ -88,17 +89,15 @@ router();
 export const go = h => { if (location.hash === h) router(); else location.hash = h; };
 
 // ---------- Booking and points: the club site decides both, this only shows them ----------
-const OPEN = { available: 'متاح', pending: 'بانتظار الموافقة', confirmed: 'محجوز', completed: 'محجوز' };
 async function clubSection() {
-  const [rules, meetings] = await Promise.all([api('/arena/points').catch(() => []), S.me ? api('/meetings').catch(() => null) : null]);
-  const m = meetings && meetings[0], roles = m ? m.roles.filter(r => r.bookable) : [];
-  const day = m && new Date(m.date + 'T00:00:00Z').toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  const [rules, meetings] = await Promise.all([api('/arena/points').catch(() => []), api(S.me ? '/meetings' : '/public/sessions').catch(() => null)]);
+  const m = meetings && meetings[0];
+  const day = m && new Date(m.date + 'T00:00:00Z').toLocaleDateString('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
   return html`<section class="clubsec" id="roles"><h2 class="h2">${icon('users')}احجز دورك</h2>
       ${m ? html`<p>${m.title_ar} · ${day}</p>
-        <ul class="rolelist">${roles.map(r => html`<li><span><b>${r.name_ar}</b><small>${r.mine ? 'دورك' : r.member ? r.member.name : OPEN[r.state] || ''}</small></span>${r.points != null ? html`<b class="pts" dir="ltr">+${n(r.points)}</b>` : ''}</li>`)}</ul>
-        <a class="btn gold" href="/#/book/${m.id}">احجز من موقع النادي</a>`
-      : S.me ? html`<p class="muted">${meetings ? 'لا توجد جلسة قادمة الآن. ستظهر الأدوار هنا عند إضافتها.' : 'تعذّر تحميل الأدوار. حدّث الصفحة.'}</p>`
-      : html`<p>حجز الأدوار للأعضاء، ويتم من موقع النادي.</p><a class="btn gold" href="/#/login">سجّل الدخول واحجز</a>`}</section>
+        <ul class="rolelist">${m.cards.filter(c => c.key !== 'president').map(c => html`<li><span><b>${c.name_ar}</b><small>${c.mine ? 'دورك · ' : ''}${c.free ? `المتاح: ${n(c.free)} من ${n(c.capacity)}` : 'اكتمل العدد'}${c.members.length ? ` · ${c.members.map(x => x.name).join('، ')}` : ''}</small></span>${c.points != null ? html`<b class="pts" dir="ltr">+${n(c.points)}</b>` : ''}</li>`)}</ul>
+        <a class="btn gold" href="/#/book/${m.id}">احجز الدور</a>`
+      : html`<p class="muted">${meetings ? 'لا توجد جلسة قادمة الآن. ستظهر الأدوار هنا عند إضافتها.' : 'تعذّر تحميل الأدوار. حدّث الصفحة.'}</p>`}</section>
     ${rules.length ? html`<section class="clubsec" id="points"><h2 class="h2">${icon('star')}نظام النقاط</h2>
       <ul class="ptable">${rules.map(r => html`<li><span>${r.label_ar}</span><b class="pts" dir="ltr">+${n(r.points)}</b></li>`)}</ul>
       <p class="muted small">تُضاف النقاط بعد المشاركة الفعلية وموافقة المشرف، لا عند الحجز.</p></section>` : ''}`;
@@ -141,7 +140,7 @@ async function homePage(view) {
     </section>` : ''}
 
     <section class="quick" aria-label="اختصارات">
-      <a href="/#/book">${icon('users')}<span><b>احجز دورك</b><small>أدوار الجلسة القادمة ونقاطها</small></span></a>
+      <a href="/#/sessions">${icon('users')}<span><b>احجز دورك</b><small>أدوار الجلسة القادمة ونقاطها</small></span></a>
       <a href="#/motions">${icon('bank')}<span><b>بنك القضايا</b><small>${n(list.length)} قضية في ${n(Object.keys(CAT).length)} تصنيفاً</small></span></a>
       <a href="#/tournaments">${icon('trophy')}<span><b>البطولات</b><small>فرق، جولات، حكام وترتيب</small></span></a>
       <a href="#/learn">${icon('book')}<span><b>مركز المعرفة</b><small>أدلة قصيرة للمتناظرين والحكام</small></span></a>
@@ -160,7 +159,7 @@ async function homePage(view) {
   view.querySelector('[data-join]').onsubmit = e => {
     e.preventDefault();
     const code = e.target.querySelector('input[type=hidden]').value;
-    if (!/^\d{4}$/.test(code)) return toast('أدخل الرمز المكوّن من ٤ أرقام', 'err');
+    if (!/^\d{4}$/.test(code)) return toast('أدخل الرمز المكوّن من 4 أرقام', 'err');
     go('#/join/' + code);
   };
   const sh = view.querySelector('[data-shuffle]');
@@ -194,13 +193,13 @@ async function joinPage(view, code) {
   }
   view.innerHTML = String(html`${pageHead('انضم برمز', 'أدخل الرمز الظاهر على شاشة المناظرة.')}
     <form class="card join-big" data-join>${codeInput()}<button class="btn primary lg block">متابعة</button>
-      <p class="muted small">الرمز من ٤ أرقام ويظهر أعلى شاشة المؤقت على اللابتوب.</p></form>
-    <form class="card tc-form" data-tc><h2 class="h3">${icon('trophy')}متابعة بطولة</h2><p class="muted small">أدخل رمز البطولة المكوّن من ٦ أرقام لمشاهدة الجولات والترتيب.</p>
+      <p class="muted small">الرمز من 4 أرقام ويظهر أعلى شاشة المؤقت على اللابتوب.</p></form>
+    <form class="card tc-form" data-tc><h2 class="h3">${icon('trophy')}متابعة بطولة</h2><p class="muted small">أدخل رمز البطولة المكوّن من 6 أرقام لمشاهدة الجولات والترتيب.</p>
       <div class="row"><input name="tc" inputmode="numeric" maxlength="6" placeholder="000000" dir="ltr" aria-label="رمز البطولة"><button class="btn soft">عرض</button></div></form>`);
   wireCode(view, c => go('#/join/' + c));
   const first = view.querySelector('[data-code-in] input'); if (first) first.focus();
-  view.querySelector('[data-join]').onsubmit = e => { e.preventDefault(); const c = e.target.querySelector('input[type=hidden]').value; if (/^\d{4}$/.test(c)) go('#/join/' + c); else toast('أدخل الرمز المكوّن من ٤ أرقام', 'err'); };
-  view.querySelector('[data-tc]').onsubmit = e => { e.preventDefault(); const c = e.target.tc.value.trim(); if (/^\d{6}$/.test(c)) go('#/tc/' + c); else toast('رمز البطولة من ٦ أرقام', 'err'); };
+  view.querySelector('[data-join]').onsubmit = e => { e.preventDefault(); const c = e.target.querySelector('input[type=hidden]').value; if (/^\d{4}$/.test(c)) go('#/join/' + c); else toast('أدخل الرمز المكوّن من 4 أرقام', 'err'); };
+  view.querySelector('[data-tc]').onsubmit = e => { e.preventDefault(); const c = e.target.tc.value.trim(); if (/^\d{6}$/.test(c)) go('#/tc/' + c); else toast('رمز البطولة من 6 أرقام', 'err'); };
 }
 
 // ---------- More ----------
@@ -208,7 +207,7 @@ function morePage(view) {
   const me = S.me;
   view.innerHTML = String(html`${pageHead('المزيد')}
     <div class="choices">
-      <a class="choice" href="/#/book">${icon('users')}<span><b>احجز دورك</b><small>أدوار الجلسة القادمة من موقع النادي.</small></span>${icon('chevron')}</a>
+      <a class="choice" href="/#/sessions">${icon('users')}<span><b>احجز دورك</b><small>أدوار الجلسة القادمة من موقع النادي.</small></span>${icon('chevron')}</a>
       <a class="choice" href="#/timer">${icon('timer')}<span><b>مؤقت سريع</b><small>مؤقت فوري بدون إعداد.</small></span>${icon('chevron')}</a>
       <a class="choice" href="#/join">${icon('link')}<span><b>انضم برمز</b><small>اربط هاتفك أو افتح بطاقة الحكم.</small></span>${icon('chevron')}</a>
       <a class="choice" href="#/learn">${icon('book')}<span><b>مركز المعرفة</b><small>أدلة للمتناظرين والحكام.</small></span>${icon('chevron')}</a>

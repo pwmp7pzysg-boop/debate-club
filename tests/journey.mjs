@@ -1,5 +1,6 @@
 // End-to-end journey tests against a real server and a throwaway database.
 // Run: node tests/journey.mjs   (from the site folder)
+import { withClock } from './clock.mjs';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,7 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const data = mkdtempSync(join(tmpdir(), 'club-test-'));
 const PORT = 8700 + Math.floor(Math.random() * 200);
 const base = `http://localhost:${PORT}`;
-const srv = spawn(process.execPath, [join(here, '..', 'server', 'server.js')], { env: { ...process.env, PORT: String(PORT), CLUB_DATA: data }, stdio: ['ignore', 'pipe', 'pipe'] });
+const srv = spawn(process.execPath, [...withClock, join(here, '..', 'server', 'server.js')], { env: { ...process.env, PORT: String(PORT), CLUB_DATA: data }, stdio: ['ignore', 'pipe', 'pipe'] });
 let srvErr = ''; srv.stderr.on('data', d => { srvErr += d; });
 
 let passed = 0, failed = 0;
@@ -93,35 +94,34 @@ try {
   const day = n => new Date(Date.now() + 3 * 3600e3 + n * 864e5).toISOString().slice(0, 10);
   const seedDb = new DatabaseSync(join(data, 'club.db'));
   ok(seedDb.prepare("SELECT date FROM meetings WHERE title_en = 'Second Official Meeting'").get()?.date === '2026-12-08', 'seed meeting on 8 Dec 2026');
-  seedDb.prepare("UPDATE meetings SET date = ? WHERE title_en = 'Second Official Meeting'").run(day(0)); seedDb.close();
+  seedDb.prepare("UPDATE meetings SET date = ?, time = '23:59' WHERE title_en = 'Second Official Meeting'").run(day(0)); seedDb.close();
   const meetings = (await ali.get('/meetings?scope=upcoming')).body;
   const mt = meetings.find(m => m.title_en.includes('Second Official Meeting'));
-  ok(mt.roles.length === 12 && mt.roles.filter(r => r.bookable).length === 11, '12 roles, 11 bookable');
+  ok(mt.cards.map(c => `${c.name_ar}:${c.capacity}`).join() === 'رئيس النادي:1,مدير الجلسة:1,منسق الوقت:1,قائد المناظرات السريعة:1,عداد الأصوات:1,متناظر:6,رئيس المحكمين:1,محكم:2', 'the eight official roles with their number of places', JSON.stringify(mt.cards.map(c => [c.name_ar, c.capacity])));
+  ok(mt.roles.filter(r => r.bookable).length === 13 && mt.open_roles === 13, '13 bookable places');
   const pres = mt.roles.find(r => r.role_key === 'president');
   ok(pres.state === 'fixed' && pres.fixed_name === 'لولوه البلوشي', 'President fixed: لولوه البلوشي');
   ok(!mt.roles.some(r => /language/i.test(r.name_en)), 'no Language Advisor role');
-  ok(mt.roles.filter(r => /coordinator/i.test(r.name_en)).length === 1, 'one combined coordinator role');
-  const role = k => mt.roles.find(r => r.role_key === k);
+    const role = k => mt.roles.find(r => r.role_key === k);
   ok((await ali.post(`/meetings/${mt.id}/roles/${pres.id}/book`)).body.error === 'not_bookable', 'president cannot be booked');
-  const b1 = await ali.post(`/meetings/${mt.id}/roles/${role('prop_1').id}/book`);
-  ok(b1.status === 200 && b1.body.status === 'pending', 'Ali requests Proposition Speaker 1 → pending');
-  ok((await ali.post(`/meetings/${mt.id}/roles/${role('judge_evaluator').id}/book`)).body.error === 'already_booked', 'one role per member per meeting');
-  ok((await sara.post(`/meetings/${mt.id}/roles/${role('prop_1').id}/book`)).body.error === 'role_taken', 'no double booking of a role');
-  const sb = await sara.post(`/meetings/${mt.id}/roles/${role('opp_1').id}/book`);
-  ok(sb.status === 200, 'Sara requests Opposition Speaker 1');
-  ok((await sara.post(`/bookings/${sb.body.id}/cancel`)).status === 200, 'Sara cancels her pending request');
-  ok((await sara.post(`/meetings/${mt.id}/roles/${role('opp_1').id}/book`)).status === 200, 'Sara books again after cancelling');
+  const b1 = await ali.post(`/meetings/${mt.id}/roles/${role('debater_1').id}/book`);
+  ok(b1.status === 200 && b1.body.status === 'confirmed', 'Ali books debater → confirmed at once');
+  ok((await ali.post(`/meetings/${mt.id}/roles/${role('judge_1').id}/book`)).body.error === 'already_booked', 'one role per member per meeting');
+  const sb = await sara.post(`/meetings/${mt.id}/roles/${role('debater_1').id}/book`);
+  ok(sb.status === 200, 'Sara books debater too and gets the next free place');
+  ok((await sara.post(`/bookings/${sb.body.id}/cancel`)).status === 200, 'Sara cancels a booking she has just made');
+  ok((await sara.post(`/meetings/${mt.id}/roles/${role('debater_2').id}/book`)).status === 200, 'Sara books again after cancelling');
   const board = (await sara.get('/meetings/' + mt.id)).body.roles;
-  ok(board.find(r => r.role_key === 'prop_1').member === null, 'pending holder hidden from other members');
+  ok(board.find(r => r.role_key === 'debater_1').member?.name === 'Ali Ahmad', 'members see who holds a role');
   const notes = (await noor.get('/notifications')).body;
-  ok(notes.some(n => n.kind === 'admin' && /requested/.test(n.text_en)), 'admin notified of booking request');
+  ok(notes.some(n => n.kind === 'admin' && /booked/.test(n.text_en)), 'admin notified of a new booking');
 
   section('Approval → participation → points');
   ok((await noor.post(`/admin/bookings/${b1.body.id}/approve`)).status === 200, 'Noor approves Ali');
-  ok((await ali.get('/notifications')).body.some(n => /Confirmed/.test(n.text_en)), 'Ali notified of confirmation');
-  const board2 = (await sara.get('/meetings/' + mt.id)).body.roles;
-  ok(board2.find(r => r.role_key === 'prop_1').member?.name === 'Ali Ahmad', 'confirmed holder visible with name');
-  const sBook = (await noor.get('/admin/bookings?status=pending')).body.find(b => b.name === 'Sara Khaled');
+  ok((await ali.get('/notifications')).body.some(n => /Booked/.test(n.text_en)), 'Ali notified of the booking');
+  // Later than the hour in which a booking can always be undone.
+  const age = new DatabaseSync(join(data, 'club.db')); age.prepare('UPDATE bookings SET created_at = ? WHERE id = ?').run(new Date(Date.now() - 2 * 3600e3).toISOString(), b1.body.id); age.close();
+  const sBook = (await noor.get('/admin/bookings?status=confirmed')).body.find(b => b.name === 'Sara Khaled');
   await noor.post(`/admin/bookings/${sBook.id}/approve`);
   ok((await ali.post(`/bookings/${b1.body.id}/cancel`)).body.error === 'too_late_to_cancel', 'confirmed booking cannot be cancelled within 24h');
   ok((await noor.post(`/admin/bookings/${b1.body.id}/complete`)).status === 200, 'Noor marks Ali done');
@@ -130,8 +130,8 @@ try {
   ok(a.points === 15, 'Ali has 15 points (Proposition speaker)', a.points);
   ok(a.celebrate.awards.some(x => x.name_en === 'First Debate'), 'First Debate badge unlocked automatically');
   ok((await ali.get('/my/points')).body.length === 1, 'one ledger row (no duplicates)');
-  const nb = await noor.post(`/meetings/${mt.id}/roles/${role('chief_judge').id}/book`);
-  await owner.post(`/admin/bookings/${nb.body.id}/approve`);
+  const nb = await noor.post(`/meetings/${mt.id}/book`, { role: 'judge' });
+  ok((await owner.post(`/meetings/${mt.id}/chief`, { bookingId: nb.body.id })).status === 200, 'Noor is made chief judge');
   ok((await noor.post(`/admin/bookings/${nb.body.id}/complete`)).body.error === 'no_self_approval', 'admin cannot award own points');
   ok((await owner.post(`/admin/bookings/${nb.body.id}/complete`)).status === 200, 'super admin completes Noor (chief judge)');
   ok((await noor.get('/me')).body.points === 15, 'chief judge earns judge points (15)');
@@ -253,7 +253,7 @@ try {
   section('Meeting lifecycle & history');
   const nm = await owner.post('/admin/meetings', { title_en: 'Third Meeting', title_ar: 'الاجتماع الثالث', date: day(14), time: '19:00' });
   ok(nm.status === 200, 'new meeting created');
-  ok((await ali.get('/meetings/' + nm.body.id)).body.roles.length === 12, 'new meeting gets the 12 official roles');
+  ok((await ali.get('/meetings/' + nm.body.id)).body.cards.length === 8, 'new meeting gets the official roles');
   await owner.patch('/admin/meetings/' + nm.body.id, { booking_open: false });
   const r3 = (await ali.get('/meetings/' + nm.body.id)).body.roles.find(r => r.role_key === 'moderator');
   ok((await ali.post(`/meetings/${nm.body.id}/roles/${r3.id}/book`)).body.error === 'booking_closed', 'closed booking refused');

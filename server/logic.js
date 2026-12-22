@@ -150,7 +150,7 @@ function publicUser(db, u, viewer) {
   const base = { id: u.id, name: u.name, avatar: u.avatar, theme: u.theme, points: pts,
     level: { index: lv.index, name_en: lv.level.name_en, name_ar: lv.level.name_ar }, limited };
   if (limited) return base;
-  return Object.assign(base, { bio: u.bio, cover: u.cover, joined_at: u.joined_at,
+  return Object.assign(base, { bio: u.bio, cover: u.cover, joined_at: u.joined_at, position: u.role,
     badges: db.prepare(`SELECT a.key, a.name_en, a.name_ar, a.icon, a.color FROM user_awards ua JOIN awards a ON a.id = ua.award_id
       WHERE ua.user_id = ? ORDER BY ua.awarded_at DESC LIMIT 3`).all(u.id) });
 }

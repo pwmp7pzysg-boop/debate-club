@@ -79,7 +79,7 @@ try {
   await admin('admin2', ['meetings', 'bookings', 'members', 'reports', 'awards']); await admin('debadmin', ['meetings', 'bookings']); await admin('points', ['points']);
   M = (await U.owner.post('/admin/meetings', { title_ar: 'اجتماع', title_en: 'Meeting', date: today, time: '23:59' })).body.id;
   M2 = (await U.owner.post('/admin/meetings', { title_ar: 'آخر', title_en: 'Other', date: later })).body.id;
-  for (const [n, k] of [['prop', 'prop_1'], ['opp', 'opp_1'], ['judge', 'judge_evaluator'], ['chief', 'chief_judge'], ['mod', 'moderator'], ['debadmin', 'opp_2']]) await U.owner.post(`/admin/meeting-roles/${roleId(M, k)}/assign`, { userId: ID[n] });
+  for (const [n, k] of [['prop', 'debater_1'], ['opp', 'debater_2'], ['judge', 'judge_1'], ['chief', 'chief_judge'], ['mod', 'moderator'], ['debadmin', 'debater_3']]) await U.owner.post(`/admin/meeting-roles/${roleId(M, k)}/assign`, { userId: ID[n] });
 
   await section('1. Buckets', async () => {
     const r = (await U.owner.get('/admin/storage')).body;
@@ -99,8 +99,9 @@ try {
     const l = await list(U.opp, 'meetingId=' + M); ok(l.files.length === 1 && l.files[0].id === F.ev2, 'the other side sees only its own file, not even the name of this one', l.files);
     ok((await up(U.guest, { bucket: 'debate-evidence', meetingId: M })).status === 403, 'a member without a role can’t submit');
     ok((await up(U.mod, { bucket: 'debate-evidence', meetingId: M })).status === 403, 'nor can a role that doesn’t debate');
-    await U.guest.post(`/meetings/${M2}/roles/${roleId(M2, 'prop_1')}/book`);
-    ok((await up(U.guest, { bucket: 'debate-evidence', meetingId: M2 })).status === 403, 'a booking that isn’t approved yet gives no access');
+    const gb = await U.guest.post(`/meetings/${M2}/book`, { role: 'debater' }); ok(gb.body.status === 'confirmed', 'booking is confirmed at once');
+    ok((await up(U.guest, { bucket: 'debate-evidence', meetingId: M2 })).status === 403, 'but an admin hasn’t checked it yet, so it gives no file access');
+    await U.admin2.post(`/admin/bookings/${gb.body.id}/approve`); ok((await up(U.guest, { bucket: 'debate-evidence', meetingId: M2 })).status === 200, 'after an admin allows it, it does');
     ok((await U.opp.del('/storage/files/' + F.ev)).status === 403, 'the other side can’t delete it');
   });
 
@@ -282,7 +283,7 @@ try {
     ok(!existsSync(join(copy, 'storage/.secret')), 'the signing secret isn’t in the backup'); await stop(); await start(copy);
     await U.prop.post('/login', { email: 'prop@club.test', password: 'prop-pass-123' }); ok(await sees(U.prop, F.cert) && await sees(U.prop, F.ev), 'a site started from the backup has the members, files and permissions');
   });
-} finally {
+} catch (e) { failed++; failures.push('the run crashed'); console.log('crashed: ' + e.stack); } finally {
   srv.kill(); for (const d of [data, copy]) rmSync(d, { recursive: true, force: true });
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failures.length) console.log('\nFailed:\n- ' + failures.join('\n- '));

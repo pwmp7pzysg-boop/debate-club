@@ -4,7 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { open, now, transaction, addMeetingRoles } = require('./db');
+const { open, now, transaction, addMeetingRoles, CARDS } = require('./db');
 const L = require('./logic');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -195,7 +195,7 @@ route('POST', '/api/setup', (ctx) => {
       if (!crypto.timingSafeEqual(Buffer.from(sha(given)), Buffer.from(sha(SETUP_CODE)))) { failed(ctx.req, 'setup'); bad('invalid_setup_code'); }
     }
     const { name, email } = validateNewUser(ctx.body);
-    const id = Number(db.prepare(`INSERT INTO users (email, name, pass, role, referral_code, joined_at) VALUES (?, ?, ?, 'super_admin', ?, ?)`)
+    const id = Number(db.prepare(`INSERT INTO users (email, name, pass, role, theme, referral_code, joined_at) VALUES (?, ?, ?, 'super_admin', 'navy', ?, ?)`)
       .run(email, name, hashPassword(ctx.body.password), referralCode(), now()).lastInsertRowid);
     L.audit(db, id, 'setup.super_admin', `user:${id}`, {});
     L.activity(db, 'joined', id);
@@ -216,7 +216,7 @@ route('POST', '/api/register', (ctx) => {
       if (!referrer) bad('invalid_referral');
       if (referrer.email === email) bad('self_referral');
     }
-    const id = Number(db.prepare(`INSERT INTO users (email, name, pass, referral_code, referred_by, recruit_status, joined_at, lang) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+    const id = Number(db.prepare(`INSERT INTO users (email, name, pass, theme, referral_code, referred_by, recruit_status, joined_at, lang) VALUES (?, ?, ?, 'navy', ?, ?, ?, ?, ?)`)
       .run(email, name, hashPassword(ctx.body.password), referralCode(), referrer ? referrer.id : null, referrer ? 'pending' : null, now(),
         ctx.body.lang === 'en' ? 'en' : 'ar').lastInsertRowid);
     L.activity(db, 'joined', id);
@@ -372,28 +372,8 @@ route('GET', '/api/awards', (ctx) => {
 });
 
 // ===== Meetings & booking =====
-function roleBoard(meetingId, viewer) {
-  const rows = db.prepare(`SELECT mr.id, mr.role_key, mr.fixed_name, rt.name_en, rt.name_ar, rt.grp, rt.kind, rt.bookable, rt.duty_en, rt.duty_ar,
-      p.points, b.id AS booking_id, b.status AS booking_status, b.user_id, u.name AS user_name, u.avatar AS user_avatar
-    FROM meeting_roles mr JOIN role_types rt ON rt.key = mr.role_key LEFT JOIN point_rules p ON p.key = rt.rule_key
-    LEFT JOIN bookings b ON b.meeting_role_id = mr.id AND b.status IN ('pending','confirmed','completed')
-    LEFT JOIN users u ON u.id = b.user_id
-    WHERE mr.meeting_id = ? ORDER BY rt.sort`).all(meetingId);
-  const admin = viewer && L.hasArea(viewer, 'bookings');
-  return rows.map(r => {
-    const mine = viewer && r.user_id === viewer.id;
-    const state = !r.bookable ? 'fixed' : !r.booking_id ? 'available' : r.booking_status;
-    const showWho = r.booking_status === 'confirmed' || r.booking_status === 'completed' || mine || admin;
-    return { id: r.id, role_key: r.role_key, name_en: r.name_en, name_ar: r.name_ar, grp: r.grp, kind: r.kind, bookable: !!r.bookable,
-      duty_en: r.duty_en, duty_ar: r.duty_ar, points: r.points, fixed_name: r.fixed_name, state, mine: !!mine,
-      booking_id: mine || admin ? r.booking_id : null,
-      member: showWho && r.user_id ? { id: r.user_id, name: r.user_name, avatar: r.user_avatar } : null };
-  });
-}
-function meetingOut(m, viewer) {
-  const today = L.kuwaitToday();
-  return Object.assign({}, m, { upcoming: m.status === 'scheduled' && m.date >= today, roles: roleBoard(m.id, viewer) });
-}
+const sessions = require('./booking')({ route, db, tx, need, needArea, bad, forbid, notFound, L, now, int });
+const { meetingOut } = sessions;
 
 route('GET', '/api/meetings', (ctx) => {
   const v = need(ctx);
@@ -404,12 +384,7 @@ route('GET', '/api/meetings', (ctx) => {
   else if (scope === 'past') rows = db.prepare("SELECT * FROM meetings WHERE status <> 'archived' AND (date < ? OR status = 'completed') ORDER BY date DESC").all(today);
   else if (scope === 'all' && L.hasArea(v, 'meetings')) rows = db.prepare('SELECT * FROM meetings ORDER BY date DESC').all();
   else bad('invalid_scope');
-  return rows.map(m => {
-    const out = meetingOut(m, v);
-    out.open_roles = out.roles.filter(r => r.state === 'available').length;
-    out.bookable_roles = out.roles.filter(r => r.bookable).length;
-    return out;
-  });
+  return rows.map(m => meetingOut(m, v));
 });
 
 route('GET', '/api/meetings/:id', (ctx) => {
@@ -423,41 +398,6 @@ route('GET', '/api/meetings/:id', (ctx) => {
   out.points_awarded = db.prepare("SELECT COALESCE(SUM(amount),0) AS t FROM points WHERE meeting_id = ? AND status = 'approved'").get(m.id).t;
   out.cancel_cutoff_hours = Number(L.setting(db, 'cancel_cutoff_hours'));
   return out;
-});
-
-route('POST', '/api/meetings/:id/roles/:roleId/book', (ctx) => {
-  const u = need(ctx);
-  return tx(() => {
-    const m = db.prepare('SELECT * FROM meetings WHERE id = ?').get(int(ctx.params.id, 'id'));
-    if (!m) notFound();
-    if (m.status !== 'scheduled' || m.date < L.kuwaitToday()) bad('meeting_closed');
-    if (!m.booking_open) bad('booking_closed');
-    const mr = db.prepare('SELECT mr.*, rt.bookable, rt.name_en, rt.name_ar FROM meeting_roles mr JOIN role_types rt ON rt.key = mr.role_key WHERE mr.id = ? AND mr.meeting_id = ?')
-      .get(int(ctx.params.roleId, 'role'), m.id);
-    if (!mr) notFound();
-    if (!mr.bookable) bad('not_bookable');
-    if (db.prepare("SELECT 1 FROM bookings WHERE meeting_role_id = ? AND status IN ('pending','confirmed','completed')").get(mr.id)) bad('role_taken');
-    if (db.prepare("SELECT 1 FROM bookings WHERE meeting_id = ? AND user_id = ? AND status IN ('pending','confirmed','completed')").get(m.id, u.id)) bad('already_booked');
-    const id = Number(db.prepare(`INSERT INTO bookings (meeting_role_id, meeting_id, user_id, status, created_at) VALUES (?, ?, ?, 'pending', ?)`)
-      .run(mr.id, m.id, u.id, now()).lastInsertRowid);
-    L.notify(db, u.id, 'booking', `Request sent: ${mr.name_en} — ${m.title_en}. Waiting for approval.`, `تم إرسال طلبك: ${mr.name_ar} — ${m.title_ar}. بانتظار الاعتماد.`, `#/book/${m.id}`);
-    for (const a of db.prepare("SELECT * FROM users WHERE role IN ('admin','super_admin') AND status = 'active'").all())
-      if (L.hasArea(a, 'bookings') && a.id !== u.id) L.notify(db, a.id, 'admin', `${u.name} requested ${mr.name_en} (${m.title_en}).`, `${u.name} طلب دور ${mr.name_ar} (${m.title_ar}).`, '#/admin/bookings');
-    return { id, status: 'pending' };
-  })();
-});
-
-route('POST', '/api/bookings/:id/cancel', (ctx) => {
-  const u = need(ctx);
-  return tx(() => {
-    const b = db.prepare('SELECT b.*, m.date, m.time, m.title_en, m.title_ar FROM bookings b JOIN meetings m ON m.id = b.meeting_id WHERE b.id = ?').get(int(ctx.params.id, 'id'));
-    if (!b || b.user_id !== u.id) notFound();
-    if (!['pending', 'confirmed'].includes(b.status)) bad('cannot_cancel');
-    const cutoff = Number(L.setting(db, 'cancel_cutoff_hours')) * 3600e3;
-    if (b.status === 'confirmed' && L.meetingStart(b) - Date.now() < cutoff) bad('too_late_to_cancel');
-    db.prepare("UPDATE bookings SET status = 'cancelled', decided_at = ? WHERE id = ?").run(now(), b.id);
-    return { ok: true };
-  })();
 });
 
 route('GET', '/api/my/bookings', (ctx) => {
@@ -541,12 +481,13 @@ route('GET', '/api/leaderboard', (ctx) => {
 route('GET', '/api/feed', (ctx) => {
   need(ctx);
   const before = ctx.query.get('before') ? int(ctx.query.get('before'), 'before') : 1e12;
+  const kind = ctx.query.get('kind') === 'announcement' ? 'announcement' : null;
   const rows = db.prepare(`SELECT a.id, a.kind, a.data, a.created_at, a.meeting_id, u.id AS user_id, u.name, u.avatar, u.visibility,
       m.title_en, m.title_ar, m.date
     FROM activity a LEFT JOIN users u ON u.id = a.user_id LEFT JOIN meetings m ON m.id = a.meeting_id
-    WHERE a.id < ? AND (u.id IS NULL OR (u.status = 'active' AND u.visibility = 'members'))
+    WHERE a.id < ? AND (? IS NULL OR a.kind = ?) AND (u.id IS NULL OR (u.status = 'active' AND u.visibility = 'members'))
       AND (m.id IS NULL OR m.status <> 'archived')
-    ORDER BY a.id DESC LIMIT 30`).all(before);
+    ORDER BY a.id DESC LIMIT 30`).all(before, kind, kind);
   return rows.map(r => Object.assign(r, { data: JSON.parse(r.data || '{}') }));
 });
 
@@ -555,9 +496,10 @@ route('GET', '/api/notifications', (ctx) => {
   return db.prepare('SELECT id, kind, text_en, text_ar, link, read, created_at FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 100').all(u.id);
 });
 route('POST', '/api/notifications/read', (ctx) => {
-  const u = need(ctx);
-  db.prepare('UPDATE notifications SET read = 1 WHERE user_id = ?').run(u.id);
-  return { ok: true };
+  const u = need(ctx), id = ctx.body && ctx.body.id;
+  if (id) db.prepare('UPDATE notifications SET read = 1 WHERE user_id = ? AND id = ?').run(u.id, int(id, 'id'));
+  else db.prepare('UPDATE notifications SET read = 1 WHERE user_id = ?').run(u.id);
+  return { ok: true, unread: db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read = 0').get(u.id).n };
 });
 
 // =================== Admin ===================
@@ -575,13 +517,11 @@ route('GET', '/api/admin/overview', (ctx) => {
     counts: {
       members: active,
       engaged_90d: engaged,
-      pending_bookings: db.prepare("SELECT COUNT(*) AS n FROM bookings WHERE status = 'pending'").get().n,
+      pending_bookings: db.prepare("SELECT COUNT(*) AS n FROM bookings b JOIN meetings m ON m.id = b.meeting_id WHERE b.status = 'pending' OR (b.status = 'confirmed' AND b.verified = 0 AND m.status = 'scheduled')").get().n,
       pending_invitations: db.prepare("SELECT COUNT(*) AS n FROM invitations WHERE status = 'pending'").get().n,
       pending_recruits: db.prepare("SELECT COUNT(*) AS n FROM users WHERE recruit_status = 'pending'").get().n,
       upcoming_meetings: db.prepare("SELECT COUNT(*) AS n FROM meetings WHERE status = 'scheduled' AND date >= ?").get(today).n,
-      unfilled_roles: db.prepare(`SELECT COUNT(*) AS n FROM meeting_roles mr JOIN meetings m ON m.id = mr.meeting_id JOIN role_types rt ON rt.key = mr.role_key
-        WHERE m.status = 'scheduled' AND m.date >= ? AND rt.bookable = 1
-        AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.meeting_role_id = mr.id AND b.status IN ('confirmed','completed'))`).get(today).n,
+      unfilled_roles: db.prepare("SELECT * FROM meetings WHERE status = 'scheduled' AND date >= ?").all(today).reduce((n, m) => n + sessions.board(m, u).cards.reduce((k, c) => k + c.free, 0), 0),
       to_confirm: db.prepare("SELECT COUNT(*) AS n FROM bookings b JOIN meetings m ON m.id = b.meeting_id WHERE b.status = 'confirmed' AND m.date <= ?").get(today).n,
     },
     charts: {
@@ -592,7 +532,7 @@ route('GET', '/api/admin/overview', (ctx) => {
     },
     participation: db.prepare(`SELECT m.id, m.title_en, m.title_ar, m.date,
         (SELECT COUNT(*) FROM bookings b WHERE b.meeting_id = m.id AND b.status = 'completed') AS completed,
-        (SELECT COUNT(*) FROM meeting_roles mr JOIN role_types rt ON rt.key = mr.role_key WHERE mr.meeting_id = m.id AND rt.bookable = 1) AS roles
+        ${CARDS.reduce((n, c) => n + (c.key === 'president' ? 0 : c.cap), 0)} AS roles
       FROM meetings m WHERE m.status <> 'archived' ORDER BY m.date DESC LIMIT 8`).all(),
     me: { role: u.role, areas: u.role === 'super_admin' ? AREAS : JSON.parse(u.areas) },
   };
@@ -640,6 +580,13 @@ route('PATCH', '/api/admin/meetings/:id', (ctx) => {
       db.prepare("UPDATE meeting_roles SET fixed_name = ? WHERE meeting_id = ? AND role_key = 'president'").run(str(ctx.body.president_name, 80, 'president_name'), m.id);
     const changed = Object.fromEntries(Object.entries(f).filter(([k, v]) => m[k] !== v).map(([k, v]) => [k, [m[k], v]])); // [old, new]
     L.audit(db, u.id, 'meeting.update', `meeting:${m.id}`, changed);
+    // Whoever has a role is told when the session moves or is called off. Other edits don't disturb anybody.
+    if (m.status === 'scheduled' && m.date >= L.kuwaitToday()) {
+      const off = f.status === 'archived', moved = ['date', 'time', 'venue'].some(k => (m[k] || '') !== (f[k] || ''));
+      const at = [f.date, f.time, f.venue].filter(Boolean).join(' · ');
+      if (off || moved) for (const b of db.prepare("SELECT DISTINCT user_id FROM bookings WHERE meeting_id = ? AND status IN ('pending','confirmed')").all(m.id))
+        if (b.user_id !== u.id) L.notify(db, b.user_id, 'booking', off ? `${f.title_en} was called off.` : `${f.title_en} has changed: ${at}.`, off ? `أُلغيت ${f.title_ar}.` : `تغيّر موعد أو مكان ${f.title_ar}: ${at}.`, off ? '#/bookings' : `#/book/${m.id}`);
+    }
     return { ok: true };
   })();
 });
@@ -668,7 +615,7 @@ route('GET', '/api/admin/bookings', (ctx) => {
   needArea(ctx, 'bookings');
   const status = ctx.query.get('status');
   return db.prepare(`SELECT b.id, b.status, b.created_at, b.decided_at, m.id AS meeting_id, m.title_en, m.title_ar, m.date, mr.id AS meeting_role_id,
-      rt.key AS role_key, rt.name_en, rt.name_ar, u.id AS user_id, u.name, u.avatar
+      rt.key AS role_key, rt.name_en, rt.name_ar, b.verified, u.id AS user_id, u.name, u.avatar
     FROM bookings b JOIN meetings m ON m.id = b.meeting_id JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN role_types rt ON rt.key = mr.role_key JOIN users u ON u.id = b.user_id
     ${status ? 'WHERE b.status = ?' : ''} ORDER BY b.id DESC LIMIT 300`).all(...(status ? [status] : []));
 });
@@ -685,11 +632,13 @@ route('POST', '/api/admin/bookings/:id/:action', (ctx) => {
   return tx(() => {
     const b = bookingFor(int(ctx.params.id, 'id'));
     const set = (status) => db.prepare('UPDATE bookings SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(status, u.id, now(), b.id);
+    const verify = () => db.prepare('UPDATE bookings SET verified = 1 WHERE id = ?').run(b.id);
     if (action === 'approve') {
-      if (b.status !== 'pending') bad('not_pending');
+      // Bookings are confirmed at once; approving one lets its holder open the session's private files.
+      if (b.status !== 'pending' && !(b.status === 'confirmed' && !b.verified)) bad('not_pending');
       if (b.meeting_status === 'archived') bad('meeting_closed');
-      set('confirmed');
-      L.notify(db, b.user_id, 'booking', `Confirmed: you are ${b.name_en} at ${b.title_en} (${b.date}).`, `تم التأكيد: أنت ${b.name_ar} في ${b.title_ar} (${b.date}).`, `#/book/${b.meeting_id}`);
+      set('confirmed'); verify();
+      if (b.status === 'pending') L.notify(db, b.user_id, 'booking', `Confirmed: you are ${b.name_en} at ${b.title_en} (${b.date}).`, `تم التأكيد: أنت ${b.name_ar} في ${b.title_ar} (${b.date}).`, `#/book/${b.meeting_id}`);
     } else if (action === 'reject') {
       if (b.status !== 'pending') bad('not_pending');
       set('rejected');
@@ -704,7 +653,7 @@ route('POST', '/api/admin/bookings/:id/:action', (ctx) => {
       if (b.user_id === u.id && u.role !== 'super_admin') bad('no_self_approval');
       if (action === 'no_show') { set('no_show'); }
       else {
-        set('completed');
+        set('completed'); verify();
         if (b.rule_key) L.award(db, { userId: b.user_id, ruleKey: b.rule_key, sourceKey: `booking:${b.id}`, meetingId: b.meeting_id, by: u.id,
           reason: `${b.name_en} — ${b.title_en}` });
         L.activity(db, 'role_completed', b.user_id, b.meeting_id, { name_en: b.name_en, name_ar: b.name_ar });
@@ -723,8 +672,8 @@ route('POST', '/api/admin/meeting-roles/:id/assign', (ctx) => {
     const mr = db.prepare('SELECT mr.*, rt.bookable, rt.name_en, rt.name_ar, m.title_en, m.title_ar, m.date, m.status AS meeting_status FROM meeting_roles mr JOIN role_types rt ON rt.key = mr.role_key JOIN meetings m ON m.id = mr.meeting_id WHERE mr.id = ?')
       .get(int(ctx.params.id, 'id'));
     if (!mr) notFound();
-    if (!mr.bookable) bad('not_bookable');
     if (mr.meeting_status === 'archived') bad('meeting_closed');
+    const no = sessions.assignRefusal(mr, mr.meeting_id); if (no) bad(no);
     const target = db.prepare("SELECT * FROM users WHERE id = ? AND status = 'active'").get(int(ctx.body.userId, 'userId'));
     if (!target) bad('invalid_user');
     const live = db.prepare("SELECT * FROM bookings WHERE meeting_role_id = ? AND status IN ('pending','confirmed','completed')").get(mr.id);
@@ -735,7 +684,7 @@ route('POST', '/api/admin/meeting-roles/:id/assign', (ctx) => {
       db.prepare("UPDATE bookings SET status = 'cancelled', decided_by = ?, decided_at = ? WHERE id = ?").run(u.id, now(), live.id);
       if (live.user_id !== target.id) L.notify(db, live.user_id, 'booking', `Your role ${mr.name_en} (${mr.title_en}) was reassigned.`, `أُعيد إسناد دور ${mr.name_ar} (${mr.title_ar}).`, `#/book/${mr.meeting_id}`);
     }
-    const id = Number(db.prepare(`INSERT INTO bookings (meeting_role_id, meeting_id, user_id, status, created_at, decided_by, decided_at) VALUES (?, ?, ?, 'confirmed', ?, ?, ?)`)
+    const id = Number(db.prepare(`INSERT INTO bookings (meeting_role_id, meeting_id, user_id, status, created_at, decided_by, decided_at, verified) VALUES (?, ?, ?, 'confirmed', ?, ?, ?, 1)`)
       .run(mr.id, mr.meeting_id, target.id, now(), u.id, now()).lastInsertRowid);
     L.notify(db, target.id, 'booking', `You were assigned ${mr.name_en} at ${mr.title_en} (${mr.date}).`, `تم إسناد دور ${mr.name_ar} إليك في ${mr.title_ar} (${mr.date}).`, `#/book/${mr.meeting_id}`);
     L.audit(db, u.id, live ? 'booking.reassign' : 'booking.assign', `meeting_role:${mr.id}`, { user: target.id, replaced: live ? live.user_id : null });
@@ -1020,7 +969,7 @@ function pollOut(p, viewer, device) {
   const mine = viewer ? db.prepare('SELECT option_id FROM poll_votes WHERE poll_id = ? AND voter_user_id = ?').get(p.id, viewer.id) : null;
   const dev = !mine && device ? db.prepare('SELECT option_id FROM poll_votes WHERE poll_id = ? AND voter_device = ?').get(p.id, device) : null;
   out.my_vote = (mine || dev)?.option_id ?? null;
-  if (p.status === 'published' || (viewer && L.isAdmin(viewer))) out.results = pollResults(p.id);
+  if (p.status === 'published' || (viewer && (L.isAdmin(viewer) || sessions.canCountVotes(viewer, p.meeting_id)))) out.results = pollResults(p.id);
   return out;
 }
 function deviceId(req) { const m = /(?:^|;\s*)vid=([a-f0-9]{32})/.exec(req.headers.cookie || ''); return m ? m[1] : null; }
@@ -1033,7 +982,7 @@ function newDevice({ req, res }) {
 route('GET', '/api/meetings/:id/polls', (ctx) => {
   const v = need(ctx);
   const mid = int(ctx.params.id, 'id');
-  const where = L.isAdmin(v) ? '' : "AND status <> 'draft'";
+  const where = L.isAdmin(v) || sessions.canCountVotes(v, mid) ? '' : "AND status <> 'draft'";
   return db.prepare(`SELECT * FROM polls WHERE meeting_id = ? ${where} ORDER BY sort, id`).all(mid).map(p => pollOut(p, v, deviceId(ctx.req)));
 });
 // Open to guests when the poll allows it, so the audience can vote from a shared link.
@@ -1098,8 +1047,9 @@ function addOption(pollId, o, sort) {
 }
 // The session's standard polls, with the meeting's speakers as options where they apply.
 route('POST', '/api/admin/meetings/:id/polls/standard', (ctx) => {
-  const a = needArea(ctx, 'voting');
+  const a = need(ctx);
   return tx(() => {
+    if (!sessions.canRunVotes(a, int(ctx.params.id, 'id'))) forbid();
     const m = db.prepare('SELECT id FROM meetings WHERE id = ?').get(int(ctx.params.id, 'id'));
     if (!m) notFound();
     if (db.prepare('SELECT 1 FROM polls WHERE meeting_id = ?').get(m.id)) bad('polls_exist');
@@ -1137,11 +1087,13 @@ route('DELETE', '/api/admin/poll-options/:id', (ctx) => {
   return { ok: true };
 });
 route('POST', '/api/admin/polls/:id/:action', (ctx) => {
-  const a = needArea(ctx, 'voting');
+  const a = need(ctx);
   return tx(() => {
-    const p = db.prepare('SELECT * FROM polls WHERE id = ?').get(int(ctx.params.id, 'id'));
+    const p = db.prepare('SELECT * FROM polls WHERE id = ?').get(int(ctx.params.id, 'id')), action = ctx.params.action;
+    // A session manager standing in for the president runs the votes of that session, but doesn't give awards or delete polls.
+    // The vote counter opens and closes them only; announcing is not theirs.
+    if (!L.hasArea(a, 'voting') && !(p && ((['open', 'close', 'publish'].includes(action) && sessions.canRunVotes(a, p.meeting_id)) || (['open', 'close'].includes(action) && sessions.canCountVotes(a, p.meeting_id))))) forbid();
     if (!p) notFound();
-    const action = ctx.params.action;
     const set = (s, col) => db.prepare(`UPDATE polls SET status = ?${col ? `, ${col} = ?` : ''} WHERE id = ?`).run(...(col ? [s, now(), p.id] : [s, p.id]));
     let extra = {};
     if (action === 'open') {
@@ -1219,7 +1171,7 @@ route('GET', '/api/admin/export/meeting/:id', { file: true }, (ctx) => {
   const u = needArea(ctx, 'reports');
   const m = db.prepare('SELECT * FROM meetings WHERE id = ?').get(int(ctx.params.id, 'id'));
   if (!m) notFound();
-  const rows = roleBoard(m.id, u).map(r => ({ role_en: r.name_en, role_ar: r.name_ar, group: r.grp, points: r.points ?? '',
+  const rows = sessions.board(m, u).roles.map(r => ({ role_en: r.name_en, role_ar: r.name_ar, group: r.grp, points: r.points ?? '',
     state: r.state, member: r.member ? r.member.name : (r.fixed_name || '') }));
   L.audit(db, u.id, 'export.meeting', `meeting:${m.id}`, {});
   return { filename: `meeting-${m.date}-roles.csv`, body: csv(rows, [['Role', 'role_en'], ['الدور', 'role_ar'], ['Group', 'group'], ['Points', 'points'], ['Status', 'state'], ['Member', 'member']]) };
@@ -1254,7 +1206,7 @@ function sendReminders() {
     const left = L.meetingStart(r) - Date.now();
     if (left > 0 && left <= hours * 3600e3)
       L.notify(db, r.user_id, 'reminder', `Reminder: you are ${r.name_en} at ${r.title_en} on ${r.date}${r.time ? ' ' + r.time : ''}.`,
-        `تذكير: أنت ${r.name_ar} في ${r.title_ar} يوم ${r.date}${r.time ? ' ' + r.time : ''}.`, `#/book/${r.meeting_id}`, `reminder:${r.id}`);
+        `تذكير: أنت ${r.name_ar} في ${r.title_ar} يوم ${r.date}${r.time ? ' ' + r.time : ''}.`, `#/book/${r.meeting_id}`, `reminder:${r.id}:${r.date}`);
   }
 }
 

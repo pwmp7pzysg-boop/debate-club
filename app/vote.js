@@ -1,15 +1,15 @@
 // Live voting: members' ballot, a guest-friendly single poll page, and the admins' winner reveal screen.
 import { api, state, t, L, tx, html, icon, avatar, num, fmtDay, toast, act, loading, empty, errorBox, isAdmin, can, ApiError } from './core.js';
 import { mount, pollResultBlock } from './pages.js';
-import { drumroll, fanfare, confetti, audio } from './fx.js';
+import { chime, audio } from './fx.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const pollLink = p => `${location.origin}/#/poll/${p.id}`;
 
-function ballot(p) {
+function ballot(p, run, announce) {
   const voted = p.my_vote != null;
   const open = p.status === 'open';
-  const showRes = p.results && (p.status === 'published' || isAdmin());
+  const showRes = p.results && (p.status === 'published' || isAdmin() || run);
   return html`<article class="card poll s-${p.status}" data-poll="${p.id}">
     <div class="card-h"><h2>${tx(p, 'title')}</h2><span class="pill st-${p.status}">${t('poll.' + p.status)}</span></div>
     ${open && !voted ? html`<div class="opts">${p.options.map(o => html`<button class="opt" data-vote="${o.id}">${o.user_id ? avatar({ name: o.label, avatar: o.avatar }, 36) : html`<span class="opt-ic">${icon('flag')}</span>`}<span>${o.label}</span></button>`)}</div>`
@@ -17,6 +17,7 @@ function ballot(p) {
       : p.status === 'closed' ? html`<p class="muted">${t('vote.closed_wait')}</p>` : ''}
     ${showRes ? html`${p.status !== 'published' ? html`<p class="eyebrow">${icon('eye')} ${t('vote.admin_live')}</p>` : ''}${pollResultBlock(p)}` : ''}
     ${open ? html`<div class="row"><button class="btn ghost sm" data-copy="${pollLink(p)}">${icon('share')}${t('vote.copy_link')}</button></div>` : ''}
+    ${run && p.status !== 'published' ? html`<div class="row">${open ? html`<button class="btn ghost sm" data-poll-do="close">${t('vote.do_close')}</button>` : html`<button class="btn ghost sm" data-poll-do="open">${t('vote.do_open')}</button>`}${p.status === 'closed' && announce ? html`<button class="btn primary sm" data-poll-do="publish">${t('vote.publish')}</button>` : ''}</div>` : ''}
   </article>`;
 }
 
@@ -27,12 +28,14 @@ export async function votePage(el, meetingId) {
   await load();
   const draw = () => mount(el, html`<a class="back" href="#/book/${m.id}">${icon('chevron', 'flip')}${tx(m, 'title')}</a>
     <header class="page-h"><h1>${icon('vote')}${t('vote.title')}</h1><p class="muted">${tx(m, 'title')} · ${fmtDay(m.date)}</p></header>
-    ${isAdmin() ? html`<div class="row"><a class="btn primary" href="#/reveal/${m.id}">${icon('trophy')}${t('vote.reveal')}</a>${can('voting') ? html`<a class="btn ghost" href="#/admin/voting/${m.id}">${icon('settings')}${t('vote.manage')}</a>` : ''}</div>` : ''}
-    ${polls.length ? html`<div class="polls">${polls.map(ballot)}</div>` : empty(t('vote.none'))}`);
+    ${isAdmin() || m.can_run_votes ? html`<div class="row"><a class="btn primary" href="#/reveal/${m.id}">${icon('trophy')}${t('vote.reveal')}</a>${can('voting') ? html`<a class="btn ghost" href="#/admin/voting/${m.id}">${icon('settings')}${t('vote.manage')}</a>` : m.can_run_votes && !polls.length ? html`<button class="btn ghost" data-std>${t('vote.std')}</button>` : ''}</div>` : ''}
+    ${polls.length ? html`<div class="polls">${polls.map(p => ballot(p, m.can_count_votes && !can('voting'), m.can_run_votes))}</div>` : empty(t('vote.none'))}`);
   draw();
   el.addEventListener('click', async e => {
     const v = e.target.closest('[data-vote]'), c = e.target.closest('[data-copy]');
     if (c) { navigator.clipboard.writeText(c.dataset.copy).then(() => toast(t('copied'))); return; }
+    const d = e.target.closest('[data-poll-do]'), std = e.target.closest('[data-std]');
+    if (d || std) { if (await act(d || std, () => api(d ? `/admin/polls/${d.closest('[data-poll]').dataset.poll}/${d.dataset.pollDo}` : `/admin/meetings/${meetingId}/polls/standard`, { method: 'POST' }), t('saved'))) { await load(); draw(); } return; }
     if (!v) return;
     const pid = v.closest('[data-poll]').dataset.poll;
     if (await act(v, () => api(`/polls/${pid}/vote`, { method: 'POST', body: { optionId: Number(v.dataset.vote) } }), t('vote.recorded'))) { await load(); draw(); }
@@ -65,12 +68,12 @@ export async function pollPage(el, id) {
   const timer = setInterval(() => { if (!location.hash.startsWith('#/poll/')) return clearInterval(timer); if (!document.hidden) load().catch(() => {}); }, 6000);
 }
 
-// Admin reveal screen: full-screen stage, one poll at a time; drumroll, then the winner's name with a fanfare.
+// Admin reveal screen: full-screen stage, one poll at a time; the winner's name appears with a short chime.
 export async function revealPage(el, meetingId) {
-  if (!isAdmin()) { location.hash = '#/'; return; }
   document.documentElement.dataset.theme = 'stage';
   mount(el, html`<div class="reveal">${loading()}</div>`);
   const [m, all] = await Promise.all([api('/meetings/' + meetingId), api(`/meetings/${meetingId}/polls`)]);
+  if (!isAdmin() && !m.can_run_votes) { document.documentElement.dataset.theme = 'light'; location.hash = '#/'; return; }
   const polls = all.filter(p => p.status !== 'draft');
   let i = 0, busy = false;
   const revealed = new Set();
@@ -79,7 +82,7 @@ export async function revealPage(el, meetingId) {
     mount(el, html`<div class="reveal">
       <header class="rv-h"><a class="icon-btn" href="#/vote/${m.id}" aria-label="${t('close')}">${icon('x')}</a>
         <div><small>${tx(m, 'title')}</small><b>${t('vote.reveal')}</b></div>
-        <span class="rv-n">${polls.length ? `${num(i + 1)} / ${num(polls.length)}` : ''}</span></header>
+        <span class="rv-n" dir="ltr">${polls.length ? `${num(i + 1)} / ${num(polls.length)}` : ''}</span></header>
       ${!p ? html`<div class="rv-body">${empty(t('vote.none'))}</div>` : html`<div class="rv-body">
         <p class="rv-cat">${tx(p, 'title')}</p>
         <div class="rv-stage" id="rvStage">${revealed.has(p.id) ? winnerHtml(p) : html`<div class="rv-wait">${icon('trophy')}<p>${p.status === 'open' ? t('vote.still_open') : t('vote.ready')}</p><p class="muted">${t('vote.total', { n: num(p.results ? p.results.total : 0) })}</p></div>`}</div>
@@ -88,7 +91,7 @@ export async function revealPage(el, meetingId) {
           ${revealed.has(p.id) ? '' : html`<button class="btn primary big" id="rvGo" ${!p.results || !p.results.total ? 'disabled' : ''}>${icon('trophy')}${t('vote.reveal_winner')}</button>`}
           <button class="btn ghost" id="rvNext" ${i >= polls.length - 1 ? 'disabled' : ''}>${t('next')}${icon('next')}</button>
         </div>
-        ${revealed.has(p.id) && can('voting') && p.status !== 'published' ? html`<p class="center"><button class="btn ghost sm" id="rvPublish">${icon('megaphone')}${t('vote.publish')}</button></p>` : ''}
+        ${revealed.has(p.id) && (can('voting') || m.can_run_votes) && p.status !== 'published' ? html`<p class="center"><button class="btn ghost sm" id="rvPublish">${icon('megaphone')}${t('vote.publish')}</button></p>` : ''}
       </div>`}</div>`);
     const go = id => $(id, el);
     go('#rvPrev') && (go('#rvPrev').onclick = () => { i--; stage(); });
@@ -113,14 +116,14 @@ export async function revealPage(el, meetingId) {
     try { const fresh = await api(`/meetings/${meetingId}/polls`); const f = fresh.find(x => x.id === p.id); if (f) Object.assign(p, f); } catch {}
     const box = $('#rvStage', el), btn = $('#rvGo', el);
     if (btn) btn.disabled = true;
-    audio(); drumroll(2.4);
+    audio();
     const names = p.options.map(o => o.label);
     box.innerHTML = '<div class="rv-shuffle"><span></span></div>';
     const span = box.querySelector('span');
     const t0 = performance.now();
     await new Promise(res => {
       const tick = () => {
-        const k = (performance.now() - t0) / 2400;
+        const k = (performance.now() - t0) / 900;
         if (k >= 1) return res();
         span.textContent = names[Math.floor(Math.random() * names.length)] || '…';
         setTimeout(tick, 60 + k * 180);
@@ -130,7 +133,7 @@ export async function revealPage(el, meetingId) {
     revealed.add(p.id);
     busy = false;
     stage();
-    fanfare(); confetti({ count: 220, duration: 4500 });
+    chime();
   }
   const onKey = e => {
     if (e.target.closest('input, textarea')) return;

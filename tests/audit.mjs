@@ -351,13 +351,13 @@ try {
   await section('E1 Meetings, bookings and polls under concurrency', async () => {
     const mt = (await owner.post('/admin/meetings', { title_en: 'M', title_ar: 'م', date: today, time: '23:59' })).body.id;
     const roles = (await ali.get('/meetings/' + mt)).body.roles; const rid = k => roles.find(x => x.role_key === k).id;
-    const race = await Promise.all([ali, sara, helper].map(c => c.post(`/meetings/${mt}/roles/${rid('prop_1')}/book`)));
+    const race = await Promise.all([ali, sara, helper].map(c => c.post(`/meetings/${mt}/roles/${rid('moderator')}/book`)));
     ok(race.filter(x => x.status === 200).length === 1, 'three members booking one role at once: one succeeds', race.map(x => x.status));
     const who = [ali, sara, helper][race.findIndex(x => x.status === 200)], bid = race.find(x => x.status === 200).body.id;
     const stranger = who === ali ? sara : ali;
     ok((await stranger.post(`/bookings/${bid}/cancel`)).status === 404, "members cannot cancel someone else's booking");
     const other = (await owner.post('/admin/meetings', { title_en: 'N', title_ar: 'ن', date: today })).body.id;
-    ok((await stranger.post(`/meetings/${other}/roles/${rid('opp_1')}/book`)).status === 404, 'a role of another meeting is refused');
+    ok((await stranger.post(`/meetings/${other}/roles/${rid('coordinator')}/book`)).status === 404, 'a role of another meeting is refused');
     await owner.patch('/admin/meetings/' + mt, { status: 'archived' });
     ok((await owner.post(`/admin/bookings/${bid}/approve`)).status === 400, 'bookings of an archived meeting cannot be approved');
     await owner.patch('/admin/meetings/' + mt, { status: 'scheduled' });

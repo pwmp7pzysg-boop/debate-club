@@ -5,7 +5,7 @@ Everything needed to turn these designs into a working website. Colours, type an
 ## 1. Use the system in code
 
 - Load `tokens.css` (generated from `tokens.json`) first, then `components/bundle.css`. Every colour, size and radius is a CSS variable: `var(--brand)`, `var(--space-4)`, `var(--radius-md)`.
-- Font: Tajawal from Google Fonts, weights 400, 500, 700, 800, 900.
+- Font: IBM Plex Sans Arabic from Google Fonts, weights 400, 500, 600, 700.
 - Themes: `<html data-theme="light">` for the website; put `data-theme="stage"` on the timer page and the Calendar for Bees page (navy).
 - Direction: Arabic pages `dir="rtl"`; the Calendar for Bees is English `dir="ltr"`. Use logical CSS (`margin-inline-start`, `padding-inline`) so components work both ways. Digits, times and IDs stay LTR.
 - Breakpoints: `bp-tablet` 768px, `bp-desktop` 1200px (see tokens). Phones get a bottom tab bar; desktop gets the header links.

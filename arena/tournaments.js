@@ -27,7 +27,7 @@ export async function tournamentsPage(view) {
       if (r) location.hash = '#/t/' + r.id;
     };
   }
-  view.querySelector('[data-tc]').onsubmit = e => { e.preventDefault(); const c = e.target.tc.value.trim(); if (/^\d{6}$/.test(c)) location.hash = '#/tc/' + c; else toast('رمز البطولة من ٦ أرقام', 'err'); };
+  view.querySelector('[data-tc]').onsubmit = e => { e.preventDefault(); const c = e.target.tc.value.trim(); if (/^\d{6}$/.test(c)) location.hash = '#/tc/' + c; else toast('رمز البطولة من 6 أرقام', 'err'); };
 }
 
 const teamName = (t, id) => (t.teams.find(x => x.id === id) || {}).name || '—';
