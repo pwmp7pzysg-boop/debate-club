@@ -1,6 +1,7 @@
 // Admin dashboard. Each section is shown only to admins with that area; the super admin sees everything.
 import { api, state, t, L, tx, html, raw, icon, avatar, badge, num, fmtDate, ago, toast, modal, confirmBox, act, loading, empty, formData, can, esc } from './core.js';
 import { mount } from './pages.js';
+import { filesPanel, storageAdmin } from './files.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -18,6 +19,7 @@ const SECTIONS = [
   ['announcements', 'megaphone', 'announcements'],
   ['reports', 'file', 'reports'],
   ['levels', 'mountain', 'super'],
+  ['files', 'file', 'super'],
   ['settings', 'settings', 'super'],
   ['audit', 'clipboard', null],
 ];
@@ -32,7 +34,7 @@ export async function adminPage(el, parts) {
     ${tabs}<div id="admBody">${loading()}</div>`);
   const body = $('#admBody', el);
   if (!entry || !allowed(entry[2])) return mount(body, empty(t('err.forbidden')));
-  const fn = { overview, meetings, bookings, voting, members, points, referrals, awards, announcements, reports, levels, settings, audit }[sec];
+  const fn = { overview, meetings, bookings, voting, members, points, referrals, awards, announcements, reports, levels, files: storageAdmin, settings, audit }[sec];
   await fn(body, parts.slice(1));
 }
 const reload = () => window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -144,6 +146,8 @@ async function meetingDetail(el, id) {
   ${can('awards') ? html`<section class="card"><div class="row between"><h3>${icon('award')}${t('hist.recognitions')}</h3><a class="btn ghost sm" href="#/admin/awards">${t('adm.grant_award')}</a></div>
     ${m.awards.length ? html`<ul class="recent">${m.awards.map(a => html`<li>${badge(a, { size: 36 })}<div><a href="#/u/${a.user_id}">${a.name}</a><p class="muted">${tx(a)}</p></div><button class="btn ghost sm" data-revoke-award="${a.id}">${t('adm.revoke')}</button></li>`)}</ul>` : html`<p class="muted">—</p>`}</section>` : ''}`);
 
+  el.insertAdjacentHTML('beforeend', '<div id="files"></div>');
+  filesPanel($('#files', el), { meetingId: m.id });
   const edit = $('#editM', el);
   if (edit) edit.onclick = () => {
     const md = modal(html`<h2>${t('edit')}</h2>${meetingForm(m)}`, { wide: true });

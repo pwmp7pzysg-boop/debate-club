@@ -17,6 +17,7 @@ const tx = fn => transaction(db, fn);
 const AREAS = ['members', 'meetings', 'bookings', 'voting', 'points', 'awards', 'reports', 'announcements'];
 const SESSION_DAYS = 30;
 const MAX_IMAGE = 3 * 1024 * 1024;
+const MAX_PASSWORD = 200;
 
 // ---------- helpers ----------
 class HttpError extends Error { constructor(status, code, msg) { super(msg || code); this.status = status; this.code = code; } }
@@ -35,6 +36,7 @@ function checkPassword(pw, stored) {
   const h = crypto.scryptSync(pw, Buffer.from(salt, 'hex'), 64);
   return crypto.timingSafeEqual(h, Buffer.from(hash, 'hex'));
 }
+const DUMMY = hashPassword(crypto.randomBytes(16).toString('hex'));
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 function referralCode() {
   const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -53,27 +55,57 @@ const str = (v, max, name, { required = false } = {}) => {
   if (v.length > max) bad('too_long_' + name);
   return v;
 };
+// Whole numbers only, as a number or plain digits: true, [5], '' and '0x5' are refused instead of being converted.
 const int = (v, name, min = -1e9, max = 1e9) => {
-  const n = Number(v);
+  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\s*[+-]?\d+\s*$/.test(v) ? Number(v) : NaN;
   if (!Number.isInteger(n) || n < min || n > max) bad('invalid_' + name);
   return n;
 };
-const isDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
+// A real calendar day: 31 February would otherwise roll over into March.
+const isDate = s => { if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; const d = new Date(s + 'T00:00:00Z'); return !isNaN(d) && d.toISOString().slice(0, 10) === s; };
+const isTime = s => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Login throttling: 5 wrong passwords lock that email for 15 minutes.
+// Login throttling: 5 wrong passwords lock that account for 15 minutes for the address that tried them,
+// so nobody can lock a member out from elsewhere. 50 wrong attempts on any accounts lock the address itself.
+const LOCK_MS = 15 * 60 * 1000;
 const fails = new Map();
-function throttled(email) { const f = fails.get(email); return f && f.until > Date.now(); }
-function failed(email) {
-  const f = fails.get(email) || { n: 0, until: 0 };
-  f.n++; if (f.n >= 5) { f.until = Date.now() + 15 * 60 * 1000; f.n = 0; }
-  fails.set(email, f);
+// Behind a host's proxy every visitor shares the proxy's address, so the attempt limits need the header where the host puts the real one.
+// Set CLIENT_IP_HEADER only to a header the host itself overwrites: otherwise visitors could write their own.
+const IP_HEADER = (process.env.CLIENT_IP_HEADER || '').toLowerCase();
+const ipOf = req => (IP_HEADER && String(req.headers[IP_HEADER] || '').split(',')[0].trim().slice(0, 64)) || req.socket.remoteAddress || 'x';
+ipOf.proxied = !!IP_HEADER;
+const failKeys = (req, email) => [[`${ipOf(req)} ${email}`, 5], [ipOf(req), 50]];
+function checkThrottle(req, email) {
+  if (failKeys(req, email).some(([k]) => fails.get(k)?.until > Date.now())) throw new HttpError(429, 'locked', 'Too many attempts. Try again in 15 minutes.');
+}
+function failed(req, email) {
+  for (const [k, max] of failKeys(req, email)) {
+    const old = fails.get(k);
+    const f = old && Date.now() - old.at < LOCK_MS ? old : { n: 0, until: 0, at: Date.now() };
+    f.n++; if (f.n >= max) { f.until = Date.now() + LOCK_MS; f.at = Date.now(); f.n = 0; }
+    fails.set(k, f);
+  }
+}
+setInterval(() => { for (const [k, f] of fails) if (Date.now() - f.at > LOCK_MS && f.until < Date.now()) fails.delete(k); }, LOCK_MS).unref();
+// A member confirming with their own password while signed in.
+function confirmPassword(ctx, u, pw) {
+  checkThrottle(ctx.req, u.email);
+  if (typeof pw !== 'string' || pw.length > MAX_PASSWORD || !checkPassword(pw, u.pass)) { failed(ctx.req, u.email); bad('wrong_password'); }
+  fails.delete(failKeys(ctx.req, u.email)[0][0]);
 }
 
 function readBody(req, limit) {
   return new Promise((resolve, reject) => {
     const chunks = []; let size = 0;
-    req.on('data', c => { size += c.length; if (size > limit) { reject(new HttpError(413, 'too_large')); req.destroy(); } else chunks.push(c); });
+    req.on('data', c => {
+      size += c.length;
+      if (size <= limit) return chunks.push(c);
+      // Answer first, drop the rest unread; cut the connection only if the sender keeps going.
+      chunks.length = 0;
+      reject(new HttpError(413, 'too_large'));
+      if (size > limit * 8) req.destroy();
+    });
     req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
@@ -98,18 +130,20 @@ function removeUpload(url) {
   fs.rm(f, { force: true }, () => {});
 }
 
+const sessionToken = req => /(?:^|;\s*)sid=([a-f0-9]{64})/.exec(req.headers.cookie || '')?.[1] || null;
 function currentUser(req) {
-  const m = /(?:^|;\s*)sid=([a-f0-9]{64})/.exec(req.headers.cookie || '');
-  if (!m) return null;
-  const s = db.prepare('SELECT user_id, expires_at FROM sessions WHERE token_hash = ?').get(sha(m[1]));
+  const token = sessionToken(req);
+  if (!token) return null;
+  const s = db.prepare('SELECT user_id, expires_at FROM sessions WHERE token_hash = ?').get(sha(token));
   if (!s || s.expires_at < Date.now()) return null;
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(s.user_id);
   return u && u.status === 'active' ? u : null;
 }
-function startSession(res, userId) {
+const secure = req => req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
+function startSession({ req, res }, userId) {
   const token = crypto.randomBytes(32).toString('hex');
   db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').run(sha(token), userId, Date.now() + SESSION_DAYS * 864e5);
-  res.setHeader('Set-Cookie', `sid=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_DAYS * 86400}`);
+  res.setHeader('Set-Cookie', `sid=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_DAYS * 86400}${secure(req)}`);
 }
 
 function selfUser(u) {
@@ -136,7 +170,10 @@ const needArea = (ctx, area) => { const u = need(ctx); if (!L.hasArea(u, area)) 
 const needSuper = (ctx) => { const u = need(ctx); if (u.role !== 'super_admin') forbid(); return u; };
 
 // ===== Auth =====
-route('GET', '/api/setup', () => ({ needsSetup: !db.prepare('SELECT 1 FROM users LIMIT 1').get(),
+// On a public address anyone could reach the setup page first, so the owner proves themselves with SETUP_CODE from the host's settings.
+const SETUP_CODE = process.env.SETUP_CODE || '';
+route('GET', '/api/health', () => { db.prepare('SELECT 1 FROM settings LIMIT 1').get(); return { ok: true }; });
+route('GET', '/api/setup', () => ({ needsSetup: !db.prepare('SELECT 1 FROM users LIMIT 1').get(), needsCode: !!SETUP_CODE,
   registrationOpen: L.setting(db, 'registration_open') === '1',
   club: { en: L.setting(db, 'club_name_en'), ar: L.setting(db, 'club_name_ar') } }));
 
@@ -144,7 +181,7 @@ function validateNewUser(b) {
   const name = str(b.name, 80, 'name', { required: true });
   const email = str(b.email, 160, 'email', { required: true }).toLowerCase();
   if (!EMAIL_RE.test(email)) bad('invalid_email');
-  if (typeof b.password !== 'string' || b.password.length < 8 || b.password.length > 200) bad('weak_password', 'Use at least 8 characters.');
+  if (typeof b.password !== 'string' || b.password.length < 8 || b.password.length > MAX_PASSWORD) bad('weak_password', 'Use at least 8 characters.');
   if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) bad('email_taken');
   return { name, email };
 }
@@ -152,12 +189,17 @@ function validateNewUser(b) {
 route('POST', '/api/setup', (ctx) => {
   return tx(() => {
     if (db.prepare('SELECT 1 FROM users LIMIT 1').get()) forbid();
+    if (SETUP_CODE) {
+      checkThrottle(ctx.req, 'setup');
+      const given = typeof ctx.body.setupCode === 'string' ? ctx.body.setupCode.trim() : '';
+      if (!crypto.timingSafeEqual(Buffer.from(sha(given)), Buffer.from(sha(SETUP_CODE)))) { failed(ctx.req, 'setup'); bad('invalid_setup_code'); }
+    }
     const { name, email } = validateNewUser(ctx.body);
     const id = Number(db.prepare(`INSERT INTO users (email, name, pass, role, referral_code, joined_at) VALUES (?, ?, ?, 'super_admin', ?, ?)`)
       .run(email, name, hashPassword(ctx.body.password), referralCode(), now()).lastInsertRowid);
     L.audit(db, id, 'setup.super_admin', `user:${id}`, {});
     L.activity(db, 'joined', id);
-    startSession(ctx.res, id);
+    startSession(ctx, id);
     return { ok: true };
   })();
 });
@@ -179,19 +221,22 @@ route('POST', '/api/register', (ctx) => {
         ctx.body.lang === 'en' ? 'en' : 'ar').lastInsertRowid);
     L.activity(db, 'joined', id);
     if (referrer) L.notify(db, referrer.id, 'referral', `${name} joined with your code — waiting for verification.`, `${name} انضم برمزك — بانتظار التحقق.`, '#/invite');
-    startSession(ctx.res, id);
+    startSession(ctx, id);
     return { ok: true };
   })();
 });
 
 route('POST', '/api/login', (ctx) => {
-  const email = String(ctx.body.email || '').trim().toLowerCase();
-  if (throttled(email)) throw new HttpError(429, 'locked', 'Too many attempts. Try again in 15 minutes.');
+  const email = (str(ctx.body.email, 160, 'email') || '').toLowerCase();
+  const pw = typeof ctx.body.password === 'string' ? ctx.body.password.slice(0, MAX_PASSWORD + 1) : '';
+  checkThrottle(ctx.req, email);
   const u = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
-  if (!u || !checkPassword(String(ctx.body.password || ''), u.pass)) { failed(email); throw new HttpError(401, 'wrong_login'); }
+  // Unknown emails are checked against a dummy hash, so the response time doesn't reveal who is a member.
+  const match = checkPassword(pw, u ? u.pass : DUMMY);
+  if (!u || !match) { failed(ctx.req, email); throw new HttpError(401, 'wrong_login'); }
   if (u.status !== 'active') throw new HttpError(403, 'deactivated');
-  fails.delete(email);
-  startSession(ctx.res, u.id);
+  fails.delete(failKeys(ctx.req, email)[0][0]);
+  startSession(ctx, u.id);
   return { ok: true };
 });
 
@@ -235,10 +280,15 @@ route('PATCH', '/api/me', (ctx) => {
 });
 route('POST', '/api/me/password', (ctx) => {
   const u = need(ctx);
-  if (!checkPassword(String(ctx.body.current || ''), u.pass)) bad('wrong_password');
-  if (typeof ctx.body.password !== 'string' || ctx.body.password.length < 8) bad('weak_password');
-  db.prepare('UPDATE users SET pass = ? WHERE id = ?').run(hashPassword(ctx.body.password), u.id);
-  return { ok: true };
+  confirmPassword(ctx, u, ctx.body.current);
+  if (typeof ctx.body.password !== 'string' || ctx.body.password.length < 8 || ctx.body.password.length > MAX_PASSWORD) bad('weak_password');
+  return tx(() => {
+    db.prepare('UPDATE users SET pass = ? WHERE id = ?').run(hashPassword(ctx.body.password), u.id);
+    // Sign out every other device; this one stays signed in.
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?').run(u.id, sha(sessionToken(ctx.req)));
+    L.audit(db, u.id, 'account.password_change', `user:${u.id}`, {});
+    return { ok: true };
+  })();
 });
 route('POST', '/api/me/avatar', { raw: true }, (ctx) => {
   const u = need(ctx);
@@ -311,8 +361,10 @@ route('GET', '/api/catalog', (ctx) => {
 route('GET', '/api/awards', (ctx) => {
   const v = need(ctx);
   const uid = ctx.query.get('user') ? int(ctx.query.get('user'), 'user') : v.id;
+  const owner = uid === v.id ? v : db.prepare('SELECT * FROM users WHERE id = ?').get(uid);
+  const hidden = !owner || L.publicUser(db, owner, v).limited; // same rule as the profile page
   const earned = new Map();
-  for (const a of db.prepare('SELECT award_id, COUNT(*) AS n, MAX(awarded_at) AS last FROM user_awards WHERE user_id = ? GROUP BY award_id').all(uid)) earned.set(a.award_id, a);
+  if (!hidden) for (const a of db.prepare('SELECT award_id, COUNT(*) AS n, MAX(awarded_at) AS last FROM user_awards WHERE user_id = ? GROUP BY award_id').all(uid)) earned.set(a.award_id, a);
   return db.prepare('SELECT * FROM awards WHERE active = 1 ORDER BY sort, id').all().map(a => Object.assign(a, {
     earned: earned.has(a.id), times: earned.get(a.id)?.n || 0, last: earned.get(a.id)?.last || null,
     holders: db.prepare('SELECT COUNT(DISTINCT user_id) AS n FROM user_awards WHERE award_id = ?').get(a.id).n,
@@ -443,7 +495,8 @@ route('POST', '/api/my/invitations', (ctx) => {
   if (norm === u.email.toLowerCase()) bad('self_referral');
   const member = db.prepare('SELECT 1 FROM users WHERE email = ?').get(norm);
   if (member) bad('already_member');
-  const on = ctx.body.date && isDate(ctx.body.date) ? ctx.body.date : L.kuwaitToday();
+  if (ctx.body.date && !isDate(ctx.body.date)) bad('invalid_date');
+  const on = ctx.body.date || L.kuwaitToday();
   if (on > L.kuwaitToday()) bad('future_date');
   try {
     db.prepare('INSERT INTO invitations (inviter_id, invitee_name, contact, contact_norm, invited_on, created_at) VALUES (?, ?, ?, ?, ?, ?)')
@@ -466,7 +519,7 @@ route('GET', '/api/leaderboard', (ctx) => {
     .sort((a, b) => b.period_points - a.period_points || b.points - a.points || a.name.localeCompare(b.name));
   const top = (sql) => {
     const r = db.prepare(sql).get(since);
-    return r && r.n ? Object.assign(L.publicUser(db, byId.get(r.user_id), v), { count: r.n }) : null;
+    return r && r.n && byId.has(r.user_id) ? Object.assign(L.publicUser(db, byId.get(r.user_id), v), { count: r.n }) : null;
   };
   const roleTop = kinds => top(`SELECT b.user_id, COUNT(*) AS n FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN role_types rt ON rt.key = mr.role_key
     JOIN users u ON u.id = b.user_id AND u.status = 'active'
@@ -477,7 +530,8 @@ route('GET', '/api/leaderboard', (ctx) => {
       most_active: roleTop(null),
       top_debater: roleTop("'speaker'"),
       top_judge: roleTop("'judge'"),
-      top_recruiter: top(`SELECT referred_by AS user_id, COUNT(*) AS n FROM users WHERE recruit_status = 'verified' AND joined_at >= ? GROUP BY referred_by ORDER BY n DESC LIMIT 1`),
+      top_recruiter: top(`SELECT referred_by AS user_id, COUNT(*) AS n FROM users WHERE recruit_status = 'verified' AND joined_at >= ?
+        AND referred_by IN (SELECT id FROM users WHERE status = 'active') GROUP BY referred_by ORDER BY n DESC LIMIT 1`),
     },
     recent_awards: db.prepare(`SELECT ua.awarded_at, u.id AS user_id, u.name, u.avatar, a.name_en, a.name_ar, a.icon, a.color FROM user_awards ua
       JOIN users u ON u.id = ua.user_id JOIN awards a ON a.id = ua.award_id WHERE u.status = 'active' AND u.visibility = 'members' ORDER BY ua.awarded_at DESC LIMIT 8`).all(),
@@ -552,7 +606,7 @@ function meetingFields(b, current) {
   if (!title_en || !title_ar) bad('missing_title');
   const date = b.date !== undefined ? b.date : current?.date;
   if (!isDate(date)) bad('invalid_date');
-  const time = b.time !== undefined ? (b.time ? (/^\d{2}:\d{2}$/.test(b.time) ? b.time : bad('invalid_time')) : null) : current?.time ?? null;
+  const time = b.time !== undefined ? (b.time ? (isTime(b.time) ? b.time : bad('invalid_time')) : null) : current?.time ?? null;
   Object.assign(f, { title_en, title_ar, date, time,
     venue: b.venue !== undefined ? str(b.venue, 160, 'venue') : current?.venue ?? null,
     topic: b.topic !== undefined ? str(b.topic, 300, 'topic') : current?.topic ?? null,
@@ -584,7 +638,7 @@ route('PATCH', '/api/admin/meetings/:id', (ctx) => {
       .run(f.title_en, f.title_ar, f.date, f.time, f.venue, f.topic, f.details, f.results, f.booking_open, f.status, m.id);
     if (ctx.body.president_name !== undefined)
       db.prepare("UPDATE meeting_roles SET fixed_name = ? WHERE meeting_id = ? AND role_key = 'president'").run(str(ctx.body.president_name, 80, 'president_name'), m.id);
-    const changed = Object.fromEntries(Object.entries(f).filter(([k, v]) => m[k] !== v));
+    const changed = Object.fromEntries(Object.entries(f).filter(([k, v]) => m[k] !== v).map(([k, v]) => [k, [m[k], v]])); // [old, new]
     L.audit(db, u.id, 'meeting.update', `meeting:${m.id}`, changed);
     return { ok: true };
   })();
@@ -620,7 +674,7 @@ route('GET', '/api/admin/bookings', (ctx) => {
 });
 
 function bookingFor(id) {
-  const b = db.prepare(`SELECT b.*, m.title_en, m.title_ar, m.date, m.time, rt.name_en, rt.name_ar, rt.rule_key, rt.key AS role_key
+  const b = db.prepare(`SELECT b.*, m.title_en, m.title_ar, m.date, m.time, m.status AS meeting_status, rt.name_en, rt.name_ar, rt.rule_key, rt.key AS role_key
     FROM bookings b JOIN meetings m ON m.id = b.meeting_id JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN role_types rt ON rt.key = mr.role_key WHERE b.id = ?`).get(id);
   if (!b) notFound();
   return b;
@@ -633,6 +687,7 @@ route('POST', '/api/admin/bookings/:id/:action', (ctx) => {
     const set = (status) => db.prepare('UPDATE bookings SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(status, u.id, now(), b.id);
     if (action === 'approve') {
       if (b.status !== 'pending') bad('not_pending');
+      if (b.meeting_status === 'archived') bad('meeting_closed');
       set('confirmed');
       L.notify(db, b.user_id, 'booking', `Confirmed: you are ${b.name_en} at ${b.title_en} (${b.date}).`, `تم التأكيد: أنت ${b.name_ar} في ${b.title_ar} (${b.date}).`, `#/book/${b.meeting_id}`);
     } else if (action === 'reject') {
@@ -665,10 +720,11 @@ route('POST', '/api/admin/bookings/:id/:action', (ctx) => {
 route('POST', '/api/admin/meeting-roles/:id/assign', (ctx) => {
   const u = needArea(ctx, 'bookings');
   return tx(() => {
-    const mr = db.prepare('SELECT mr.*, rt.bookable, rt.name_en, rt.name_ar, m.title_en, m.title_ar, m.date FROM meeting_roles mr JOIN role_types rt ON rt.key = mr.role_key JOIN meetings m ON m.id = mr.meeting_id WHERE mr.id = ?')
+    const mr = db.prepare('SELECT mr.*, rt.bookable, rt.name_en, rt.name_ar, m.title_en, m.title_ar, m.date, m.status AS meeting_status FROM meeting_roles mr JOIN role_types rt ON rt.key = mr.role_key JOIN meetings m ON m.id = mr.meeting_id WHERE mr.id = ?')
       .get(int(ctx.params.id, 'id'));
     if (!mr) notFound();
     if (!mr.bookable) bad('not_bookable');
+    if (mr.meeting_status === 'archived') bad('meeting_closed');
     const target = db.prepare("SELECT * FROM users WHERE id = ? AND status = 'active'").get(int(ctx.body.userId, 'userId'));
     if (!target) bad('invalid_user');
     const live = db.prepare("SELECT * FROM bookings WHERE meeting_role_id = ? AND status IN ('pending','confirmed','completed')").get(mr.id);
@@ -721,6 +777,7 @@ route('POST', '/api/admin/members/:id/reset-photo', (ctx) => {
   const a = needArea(ctx, 'members');
   const t = db.prepare('SELECT * FROM users WHERE id = ?').get(int(ctx.params.id, 'id'));
   if (!t) notFound();
+  if (a.role !== 'super_admin' && t.role !== 'member' && t.id !== a.id) forbid();
   db.prepare('UPDATE users SET avatar = NULL WHERE id = ?').run(t.id);
   removeUpload(t.avatar);
   L.audit(db, a.id, 'member.reset_photo', `user:${t.id}`, {});
@@ -733,6 +790,7 @@ route('POST', '/api/admin/members/:id/role', (ctx) => {
   if (!t || t.id === s.id) bad('invalid_user');
   const role = ctx.body.role;
   if (!['admin', 'member'].includes(role)) bad('invalid_role');
+  if (role === 'admin' && ctx.body.areas !== undefined && !Array.isArray(ctx.body.areas)) bad('invalid_areas');
   const areas = role === 'admin' ? [...new Set((ctx.body.areas || []).filter(x => AREAS.includes(x)))] : [];
   db.prepare('UPDATE users SET role = ?, areas = ? WHERE id = ?').run(role, JSON.stringify(areas), t.id);
   L.audit(db, s.id, t.role === role ? 'admin.areas' : (role === 'admin' ? 'admin.appoint' : 'admin.remove'), `user:${t.id}`, { areas });
@@ -741,7 +799,7 @@ route('POST', '/api/admin/members/:id/role', (ctx) => {
 });
 route('POST', '/api/admin/transfer', (ctx) => {
   const s = needSuper(ctx);
-  if (!checkPassword(String(ctx.body.password || ''), s.pass)) bad('wrong_password');
+  confirmPassword(ctx, s, ctx.body.password);
   return tx(() => {
     const t = db.prepare("SELECT * FROM users WHERE id = ? AND role = 'admin' AND status = 'active'").get(int(ctx.body.userId, 'userId'));
     if (!t) bad('must_be_admin');
@@ -779,6 +837,7 @@ route('POST', '/api/admin/points/:id/revoke', (ctx) => {
   return tx(() => {
     const p = db.prepare("SELECT * FROM points WHERE id = ? AND status = 'approved'").get(int(ctx.params.id, 'id'));
     if (!p) notFound();
+    if (p.user_id === a.id && p.amount < 0 && a.role !== 'super_admin') bad('no_self_approval');
     db.prepare("UPDATE points SET status = 'revoked' WHERE id = ?").run(p.id);
     L.notify(db, p.user_id, 'points', `${p.amount} points were revoked: ${p.reason}`, `تم سحب ${p.amount} نقطة: ${p.reason}`, '#/profile');
     L.audit(db, a.id, 'points.revoke', `point:${p.id}`, { user: p.user_id, amount: p.amount });
@@ -803,7 +862,7 @@ route('PUT', '/api/admin/point-rules', (ctx) => {
 route('PUT', '/api/admin/levels', (ctx) => {
   const s = needSuper(ctx);
   const list = ctx.body;
-  if (!Array.isArray(list) || list.length < 2 || list.length > 12) bad('invalid_levels');
+  if (!Array.isArray(list) || list.length < 2 || list.length > 12 || list.some(l => !l || typeof l !== 'object')) bad('invalid_levels');
   const clean = list.map(l => ({ min_points: int(l.min_points, 'min_points', 0, 100000),
     name_en: str(l.name_en, 60, 'name_en', { required: true }), name_ar: str(l.name_ar, 60, 'name_ar', { required: true }) }))
     .sort((a, b) => a.min_points - b.min_points);
@@ -916,6 +975,7 @@ route('POST', '/api/admin/awards/:id/grant', (ctx) => {
     if (!t) bad('invalid_user');
     if (t.id === a.id && a.role !== 'super_admin') bad('no_self_approval');
     const meetingId = ctx.body.meetingId ? int(ctx.body.meetingId, 'meetingId') : null;
+    if (meetingId && !db.prepare('SELECT 1 FROM meetings WHERE id = ?').get(meetingId)) bad('invalid_meetingId');
     const id = L.grantAward(db, { userId: t.id, awardId: aw.id, meetingId, note: str(ctx.body.note, 200, 'note'), by: a.id });
     if (!id) bad('already_awarded');
     L.audit(db, a.id, 'award.grant', `user:${t.id}`, { award: aw.key, meeting: meetingId });
@@ -964,6 +1024,11 @@ function pollOut(p, viewer, device) {
   return out;
 }
 function deviceId(req) { const m = /(?:^|;\s*)vid=([a-f0-9]{32})/.exec(req.headers.cookie || ''); return m ? m[1] : null; }
+function newDevice({ req, res }) {
+  const id = crypto.randomBytes(16).toString('hex');
+  res.setHeader('Set-Cookie', `vid=${id}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000${secure(req)}`);
+  return id;
+}
 
 route('GET', '/api/meetings/:id/polls', (ctx) => {
   const v = need(ctx);
@@ -988,7 +1053,7 @@ route('POST', '/api/polls/:id/vote', (ctx) => {
     const opt = db.prepare('SELECT id FROM poll_options WHERE id = ? AND poll_id = ?').get(int(ctx.body.optionId, 'optionId'), p.id);
     if (!opt) bad('invalid_option');
     let dev = deviceId(ctx.req);
-    if (!dev) { dev = crypto.randomBytes(16).toString('hex'); ctx.res.setHeader('Set-Cookie', `vid=${dev}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000`); }
+    if (!dev) dev = newDevice(ctx);
     const already = db.prepare('SELECT 1 FROM poll_votes WHERE poll_id = ? AND (voter_device = ? OR (voter_user_id IS NOT NULL AND voter_user_id = ?))').get(p.id, dev, ctx.user ? ctx.user.id : -1);
     if (already) bad('already_voted');
     db.prepare('INSERT INTO poll_votes (poll_id, option_id, voter_user_id, voter_device, created_at) VALUES (?, ?, ?, ?, ?)')
@@ -1002,9 +1067,11 @@ route('POST', '/api/admin/meetings/:id/polls', (ctx) => {
   return tx(() => {
     const m = db.prepare('SELECT id FROM meetings WHERE id = ?').get(int(ctx.params.id, 'id'));
     if (!m) notFound();
+    const awardId = ctx.body.awardId ? int(ctx.body.awardId, 'awardId') : null;
+    if (awardId && !db.prepare('SELECT 1 FROM awards WHERE id = ?').get(awardId)) bad('invalid_awardId');
     const id = createPoll(m.id, {
       title_en: str(ctx.body.title_en, 120, 'title_en', { required: true }), title_ar: str(ctx.body.title_ar, 120, 'title_ar', { required: true }),
-      allow_guests: ctx.body.allow_guests !== false, award_id: ctx.body.awardId ? int(ctx.body.awardId, 'awardId') : null,
+      allow_guests: ctx.body.allow_guests !== false, award_id: awardId,
       options: (Array.isArray(ctx.body.options) ? ctx.body.options : []).slice(0, 30) });
     L.audit(db, a.id, 'poll.create', `poll:${id}`, { meeting: m.id });
     return { id };
@@ -1018,12 +1085,15 @@ function createPoll(meetingId, p) {
   return id;
 }
 function addOption(pollId, o, sort) {
+  if (!o || typeof o !== 'object') bad('invalid_option');
   let label = null, userId = null;
   if (o.userId) {
     const u = db.prepare("SELECT id, name FROM users WHERE id = ? AND status = 'active'").get(int(o.userId, 'userId'));
     if (!u) bad('invalid_user');
     label = u.name; userId = u.id;
   } else label = str(o.label, 80, 'label', { required: true });
+  // Listing somebody twice would split their votes.
+  if (db.prepare('SELECT 1 FROM poll_options WHERE poll_id = ? AND (label = ? AND user_id IS ? OR user_id = ?)').get(pollId, label, userId, userId)) bad('duplicate_option');
   return Number(db.prepare('INSERT INTO poll_options (poll_id, label, user_id, sort) VALUES (?, ?, ?, ?)').run(pollId, label, userId, sort ?? 99).lastInsertRowid);
 }
 // The session's standard polls, with the meeting's speakers as options where they apply.
@@ -1105,7 +1175,10 @@ route('POST', '/api/admin/polls/:id/:action', (ctx) => {
 });
 
 // --- ميدان الحجة (arena) ---
-require('./arena')({ route, db, tx, need, bad, forbid, notFound, HttpError, L, now, str, int });
+const arena = require('./arena')({ route, db, tx, need, bad, forbid, notFound, HttpError, L, now, str, int, deviceId, newDevice, ipOf });
+
+// --- Storage buckets: recordings, evidence, documents, reports, certificates ---
+const storage = require('./storage')({ route, db, tx, need, needSuper, bad, forbid, notFound, HttpError, L, now, str, int, csv, arena, DATA, UPLOADS });
 
 // --- Settings & audit ---
 const SETTING_KEYS = ['club_name_en', 'club_name_ar', 'president_name', 'president_name_en', 'cancel_cutoff_hours', 'registration_open', 'reminder_hours'];
@@ -1115,17 +1188,21 @@ route('GET', '/api/admin/settings', (ctx) => {
 });
 route('PATCH', '/api/admin/settings', (ctx) => {
   const s = needSuper(ctx);
-  const changes = {};
-  for (const [k, v] of Object.entries(ctx.body || {})) {
-    if (!SETTING_KEYS.includes(k)) bad('invalid_setting');
-    let val = String(v ?? '').trim().slice(0, 120);
-    if (['cancel_cutoff_hours', 'reminder_hours'].includes(k)) val = String(int(val, k, 0, 720));
-    if (k === 'registration_open') val = v ? '1' : '0';
-    db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(val, k);
-    changes[k] = val;
-  }
-  L.audit(db, s.id, 'settings.update', 'settings', changes);
-  return { ok: true };
+  return tx(() => {
+    const changes = {};
+    for (const [k, v] of Object.entries(ctx.body || {})) {
+      if (!SETTING_KEYS.includes(k)) bad('invalid_setting');
+      let val;
+      if (['cancel_cutoff_hours', 'reminder_hours'].includes(k)) val = String(int(v, k, 0, 720));
+      else if (k === 'registration_open') val = v ? '1' : '0';
+      else val = str(v, 120, k, { required: k !== 'president_name_en' }) || '';
+      const old = L.setting(db, k);
+      db.prepare('UPDATE settings SET value = ? WHERE key = ?').run(val, k);
+      if (old !== val) changes[k] = [old, val];
+    }
+    L.audit(db, s.id, 'settings.update', 'settings', changes);
+    return { ok: true };
+  })();
 });
 route('GET', '/api/admin/audit', (ctx) => {
   const u = need(ctx); if (!L.isAdmin(u)) forbid();
@@ -1135,7 +1212,7 @@ route('GET', '/api/admin/audit', (ctx) => {
 
 // --- Exports (CSV, UTF-8 with BOM so Excel shows Arabic) ---
 function csv(rows, cols) {
-  const esc = v => { v = v == null ? '' : String(v); if (/^[=+\-@]/.test(v)) v = "'" + v; return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
+  const esc = v => { v = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
   return '﻿' + [cols.map(c => c[0]).join(','), ...rows.map(r => cols.map(c => esc(r[c[1]])).join(','))].join('\n');
 }
 route('GET', '/api/admin/export/meeting/:id', { file: true }, (ctx) => {
@@ -1208,21 +1285,30 @@ function serveStatic(req, res, pathname) {
   if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
   const ext = path.extname(file);
   const type = MIME[ext] || (pathname.startsWith('/_blob/') ? 'image/png' : 'application/octet-stream');
-  res.writeHead(200, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': pathname.startsWith('/uploads/') ? 'public, max-age=86400' : 'no-cache' });
+  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': pathname.startsWith('/uploads/') ? 'public, max-age=86400' : 'no-cache' });
   fs.createReadStream(file).pipe(res);
 }
 
 // ---------- main handler ----------
 async function handle(req, res) {
-  const url = new URL(req.url, 'http://localhost');
+  // A malformed address must never throw out of here: that would stop the whole server.
+  let url, pathname;
+  try { url = new URL('http://localhost' + req.url); pathname = decodeURIComponent(url.pathname); if (pathname.includes('\0')) throw new Error(); }
+  catch { res.writeHead(400, { 'Content-Type': 'text/plain' }); return res.end('Bad request'); }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
   res.setHeader('Referrer-Policy', 'same-origin');
+  if (secure(req)) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
   if (!url.pathname.startsWith('/api/')) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'");
-    return serveStatic(req, res, decodeURIComponent(url.pathname));
+    if (url.pathname.startsWith('/storage/')) {
+      try { return storage.serve(req, res, url, currentUser(req)); }
+      catch (e) { console.error(e); if (!res.headersSent) res.writeHead(500); return res.end(); }
+    }
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
+    return serveStatic(req, res, pathname);
   }
-  const send = (status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+  const send = (status, obj) => { if (res.headersSent) return res.end(); if (status === 413) res.setHeader('Connection', 'close'); res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
   try {
     // Mutating requests must come from this app (blocks cross-site form posts).
     if (req.method !== 'GET' && req.headers['x-club'] !== '1') throw new HttpError(403, 'bad_origin');
@@ -1230,8 +1316,8 @@ async function handle(req, res) {
     if (!r) throw new HttpError(404, 'not_found');
     const params = {}; const m = r.re.exec(url.pathname); r.keys.forEach((k, i) => params[k] = decodeURIComponent(m[i + 1]));
     const ctx = { req, res, params, query: url.searchParams, user: currentUser(req), body: {} };
-    if (r.opts.stream) return r.handler(ctx);
-    if (r.opts.raw) ctx.raw = await readBody(req, MAX_IMAGE);
+    if (r.opts.stream) return await r.handler(ctx);
+    if (r.opts.raw) ctx.raw = await readBody(req, r.opts.limit || MAX_IMAGE);
     else if (req.method !== 'GET') {
       const buf = await readBody(req, 64 * 1024);
       if (buf.length) { try { ctx.body = JSON.parse(buf.toString('utf8')); } catch { bad('invalid_json'); } }
@@ -1246,6 +1332,7 @@ async function handle(req, res) {
   } catch (e) {
     if (e instanceof HttpError) return send(e.status, { error: e.code, message: e.message !== e.code ? e.message : undefined });
     if (/UNIQUE constraint/.test(e.message)) return send(409, { error: 'conflict' });
+    if (/FOREIGN KEY constraint/.test(e.message)) return send(400, { error: 'invalid_reference' });
     console.error(e);
     send(500, { error: 'server_error' });
   }
@@ -1253,7 +1340,13 @@ async function handle(req, res) {
 
 if (require.main === module) {
   const port = Number(process.env.PORT || 8000);
-  http.createServer(handle).listen(port, () => console.log(`صناع الحجة platform running at http://localhost:${port}`));
+  const server = http.createServer(handle).listen(port, () => console.log(`صناع الحجة platform running at http://localhost:${port}`));
+  // Hosts stop the old copy with SIGTERM before starting a new one: finish the open requests, then close the database cleanly.
+  process.once('SIGTERM', () => {
+    const done = () => { try { db.close(); } catch {} process.exit(0); };
+    server.close(done); server.closeIdleConnections();
+    setTimeout(done, 5000).unref();
+  });
   sendReminders();
   setInterval(sendReminders, 10 * 60 * 1000).unref();
   setInterval(() => db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now()), 3600e3).unref();

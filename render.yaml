@@ -1,0 +1,22 @@
+# Hosting on Render: New > Blueprint > choose this repository.
+# Members' data lives on the disk, outside the code, and survives every update.
+services:
+  - type: web
+    name: debate-club
+    runtime: node
+    plan: 0.5c-512mb        # the smallest paid plan: free ones cannot keep files
+    region: frankfurt
+    buildCommand: "true"    # nothing to install
+    startCommand: node server/server.js
+    healthCheckPath: /api/health
+    disk:
+      name: club-data
+      mountPath: /var/data
+      sizeGB: 5             # can grow later, never shrink
+    envVars:
+      - key: CLUB_DATA
+        value: /var/data
+      - key: SETUP_CODE     # needed once, to create the owner account
+        generateValue: true
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip

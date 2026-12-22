@@ -5,6 +5,7 @@ import * as P from './pages.js';
 import { votePage, pollPage, revealPage } from './vote.js';
 import { timerPage } from './timer.js';
 import { adminPage } from './admin.js';
+import { filesPanel } from './files.js';
 import { confetti, chime } from './fx.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -255,7 +256,9 @@ async function bookPage(el, id) {
     return rs.length ? html`<section class="role-group g-${g}"><h2>${t('grp.' + g)}</h2><div class="roles">${rs.map(card)}</div></section>` : '';
   })}
   <div class="row center">${isAdmin() ? html`<a class="btn ghost" href="#/admin/meetings/${m.id}">${icon('shield')}${t('book.manage')}</a>` : ''}
-    <a class="btn ghost" href="#/vote/${m.id}">${icon('vote')}${t('vote.title')}</a></div>`);
+    <a class="btn ghost" href="#/vote/${m.id}">${icon('vote')}${t('vote.title')}</a></div>
+  <div id="files"></div>`);
+  filesPanel($('#files', el), { meetingId: m.id }, { hideEmpty: true });
 
   el.querySelectorAll('[data-book]').forEach(b => b.onclick = async () => {
     const r = m.roles.find(x => String(x.id) === b.dataset.book);

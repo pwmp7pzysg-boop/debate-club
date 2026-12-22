@@ -64,6 +64,9 @@ try {
   const notif = (await owner.get('/notifications')).body;
   ok(JSON.stringify(notif).includes('/arena/#/motions/review'), 'owner was notified about the suggestion');
 
+  const pts = await laptop.get('/arena/points'), rules = (await owner.get('/catalog')).body.rules;
+  ok(pts.status === 200 && JSON.stringify(pts.body) === JSON.stringify(rules.map(r => ({ label_ar: r.label_ar, points: r.points }))) && pts.body.map(r => r.points).join() === '4,10,15,15,15,8', "the arena shows the club's own point values");
+
   section('Live room: laptop creates, phone pairs by code');
   ok((await laptop.post('/arena/rooms', { speeches: [] })).status === 400, 'room needs speeches');
   const made = await laptop.post('/arena/rooms', { prop: 'الصقور', opp: 'النجوم', motion: bank.motions[0].text, speeches: SPEECHES });
@@ -74,8 +77,23 @@ try {
   ok(!JSON.stringify(view).includes(lapTok), 'room view never leaks the token');
   ok((await phone.post(`/arena/rooms/${code}/control`, { token: 'nope', action: 'start' })).status === 403, 'unpaired device cannot control');
   const pair = await phone.post(`/arena/rooms/${code}/pair`);
-  ok(pair.status === 200 && pair.body.token && pair.body.token !== lapTok, 'phone pairs with the code and gets its own token');
-  const phTok = pair.body.token;
+  ok(pair.status === 200 && pair.body.token && pair.body.token !== lapTok && /^\d\d$/.test(pair.body.pin), 'phone asks with the code and gets its own token and a number to compare');
+  const phTok = pair.body.token, status = async (t = phTok) => (await phone.post(`/arena/rooms/${code}/pair/status`, { token: t })).body.status;
+  ok((await phone.post(`/arena/rooms/${code}/control`, { token: phTok, action: 'start' })).status === 403 && await status() === 'waiting', 'knowing the code is not enough: no control before the laptop allows it');
+  ok((await phone.post(`/arena/rooms/${code}/ballots`, { token: phTok })).status === 403 && (await phone.post(`/arena/rooms/${code}/result`, { token: phTok, winner: 'prop' })).status === 403, 'a waiting device cannot read ballots or announce a result');
+  ok((await phone.post(`/arena/rooms/${code}/asks`, { token: phTok })).status === 403, 'a waiting device cannot see the requests');
+  const asked = (await laptop.post(`/arena/rooms/${code}/asks`, { token: lapTok })).body.asks;
+  ok(asked.length === 1 && asked[0].pin === pair.body.pin && !JSON.stringify(asked).includes(phTok), 'the laptop sees the request with the same number, never its token');
+  ok((await phone.post(`/arena/rooms/${code}/asks/${asked[0].id}`, { token: phTok, allow: true })).status === 403, 'a device cannot allow itself');
+  ok((await laptop.post(`/arena/rooms/${code}/asks/${asked[0].id}`, { token: lapTok })).status === 400, 'an answer must be a clear yes or no');
+  ok((await laptop.post(`/arena/rooms/${code}/asks/${asked[0].id}`, { token: lapTok, allow: true })).status === 200 && await status() === 'allowed', 'the laptop allows the phone');
+  const bad = (await phone.post(`/arena/rooms/${code}/pair`)).body;
+  const badAsk = (await laptop.post(`/arena/rooms/${code}/asks`, { token: lapTok })).body.asks[0];
+  await laptop.post(`/arena/rooms/${code}/asks/${badAsk.id}`, { token: lapTok, allow: false });
+  ok(await status(bad.token) === 'refused' && (await phone.post(`/arena/rooms/${code}/control`, { token: bad.token, action: 'start' })).status === 403, 'a refused device gets no control');
+  ok((await laptop.post(`/arena/rooms/${code}/asks/${badAsk.id}`, { token: lapTok, allow: true })).status === 404, 'a refused request cannot be allowed later');
+  const crowd = []; for (let i = 0; i < 10; i++) crowd.push((await phone.post(`/arena/rooms/${code}/pair`)).status);
+  ok(crowd.filter(s => s === 200).length === 8 && crowd[9] === 400, 'waiting requests are capped');
 
   // SSE: the laptop listens; the phone presses start.
   const ac = new AbortController();

@@ -12,6 +12,7 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme
 const NAV = [
   { href: '#/', ic: 'home', label: 'الرئيسية', key: '' },
   { href: '#/new', ic: 'plus', label: 'مناظرة جديدة', key: 'new' },
+  { href: '/#/book', ic: 'users', label: 'احجز دورك', key: 'book' },
   { href: '#/motions', ic: 'bank', label: 'بنك القضايا', key: 'motions' },
   { href: '#/timer', ic: 'timer', label: 'مؤقت سريع', key: 'timer' },
   { href: '#/join', ic: 'link', label: 'انضم برمز', key: 'join' },
@@ -86,6 +87,23 @@ window.addEventListener('hashchange', router);
 router();
 export const go = h => { if (location.hash === h) router(); else location.hash = h; };
 
+// ---------- Booking and points: the club site decides both, this only shows them ----------
+const OPEN = { available: 'متاح', pending: 'بانتظار الموافقة', confirmed: 'محجوز', completed: 'محجوز' };
+async function clubSection() {
+  const [rules, meetings] = await Promise.all([api('/arena/points').catch(() => []), S.me ? api('/meetings').catch(() => null) : null]);
+  const m = meetings && meetings[0], roles = m ? m.roles.filter(r => r.bookable) : [];
+  const day = m && new Date(m.date + 'T00:00:00Z').toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+  return html`<section class="clubsec" id="roles"><h2 class="h2">${icon('users')}احجز دورك</h2>
+      ${m ? html`<p>${m.title_ar} · ${day}</p>
+        <ul class="rolelist">${roles.map(r => html`<li><span><b>${r.name_ar}</b><small>${r.mine ? 'دورك' : r.member ? r.member.name : OPEN[r.state] || ''}</small></span>${r.points != null ? html`<b class="pts" dir="ltr">+${n(r.points)}</b>` : ''}</li>`)}</ul>
+        <a class="btn gold" href="/#/book/${m.id}">احجز من موقع النادي</a>`
+      : S.me ? html`<p class="muted">${meetings ? 'لا توجد جلسة قادمة الآن. ستظهر الأدوار هنا عند إضافتها.' : 'تعذّر تحميل الأدوار. حدّث الصفحة.'}</p>`
+      : html`<p>حجز الأدوار للأعضاء، ويتم من موقع النادي.</p><a class="btn gold" href="/#/login">سجّل الدخول واحجز</a>`}</section>
+    ${rules.length ? html`<section class="clubsec" id="points"><h2 class="h2">${icon('star')}نظام النقاط</h2>
+      <ul class="ptable">${rules.map(r => html`<li><span>${r.label_ar}</span><b class="pts" dir="ltr">+${n(r.points)}</b></li>`)}</ul>
+      <p class="muted small">تُضاف النقاط بعد المشاركة الفعلية وموافقة المشرف، لا عند الحجز.</p></section>` : ''}`;
+}
+
 // ---------- Home ----------
 function todays(list) {
   const d = new Date(); const k = d.getFullYear() * 400 + d.getMonth() * 32 + d.getDate();
@@ -123,10 +141,13 @@ async function homePage(view) {
     </section>` : ''}
 
     <section class="quick" aria-label="اختصارات">
+      <a href="/#/book">${icon('users')}<span><b>احجز دورك</b><small>أدوار الجلسة القادمة ونقاطها</small></span></a>
       <a href="#/motions">${icon('bank')}<span><b>بنك القضايا</b><small>${n(list.length)} قضية في ${n(Object.keys(CAT).length)} تصنيفاً</small></span></a>
       <a href="#/tournaments">${icon('trophy')}<span><b>البطولات</b><small>فرق، جولات، حكام وترتيب</small></span></a>
       <a href="#/learn">${icon('book')}<span><b>مركز المعرفة</b><small>أدلة قصيرة للمتناظرين والحكام</small></span></a>
     </section>
+
+    <div data-club></div>
 
     ${rec.length ? html`<section class="block"><h2 class="h2">آخر مناظراتك</h2><ul class="rec">${rec.slice(0, 4).map(r => html`<li><a href="#/room/${r.code}">
       <span class="rc-code" dir="ltr">${r.code}</span><span><b>${r.prop} × ${r.opp}</b><small>${r.motion || 'بدون قضية'}</small></span>${icon('chevron')}</a></li>`)}</ul></section>` : ''}
@@ -134,6 +155,7 @@ async function homePage(view) {
     ${!me ? html`<section class="clubcard"><div><h2>انضم إلى نادي صناع الحجة</h2><p>احجز دوراً في جلسات النادي، واجمع النقاط، واصعد جبل الإنجاز مع المتناظرين.</p></div>
       <div class="row"><a class="btn gold" href="/#/register">سجّل في النادي</a><a class="btn ghost-light" href="/#/login">لدي حساب</a></div></section>` : ''}
   `);
+  clubSection().then(x => { const el = view.querySelector('[data-club]'); if (el) el.innerHTML = String(x); });
   wireCode(view, code => go('#/join/' + code));
   view.querySelector('[data-join]').onsubmit = e => {
     e.preventDefault();
@@ -186,6 +208,7 @@ function morePage(view) {
   const me = S.me;
   view.innerHTML = String(html`${pageHead('المزيد')}
     <div class="choices">
+      <a class="choice" href="/#/book">${icon('users')}<span><b>احجز دورك</b><small>أدوار الجلسة القادمة من موقع النادي.</small></span>${icon('chevron')}</a>
       <a class="choice" href="#/timer">${icon('timer')}<span><b>مؤقت سريع</b><small>مؤقت فوري بدون إعداد.</small></span>${icon('chevron')}</a>
       <a class="choice" href="#/join">${icon('link')}<span><b>انضم برمز</b><small>اربط هاتفك أو افتح بطاقة الحكم.</small></span>${icon('chevron')}</a>
       <a class="choice" href="#/learn">${icon('book')}<span><b>مركز المعرفة</b><small>أدلة للمتناظرين والحكام.</small></span>${icon('chevron')}</a>

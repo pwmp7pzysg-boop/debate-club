@@ -1,10 +1,10 @@
 // ميدان الحجة — create a debate, the live stage (laptop), the phone remote, the judge ballot and the quick timer.
-import { html, raw, icon, api, loadMotions, settings, saveSettings, tokenFor, setToken, device, addRecent, clock, mins, n, toast, errText, act,
+import { html, raw, icon, S, api, loadMotions, settings, saveSettings, tokenFor, setToken, dropToken, device, addRecent, clock, mins, n, toast, errText, act,
   modal, elapsedMs, SIDE, pageHead, emptyState } from './lib.js';
 import { pickMotion } from './motions.js';
 import { bell, fanfare, confetti, audio } from '/app/fx.js';
 
-const CONFETTI = ['#1F3D2B', '#2F6B4A', '#C9A24A', '#E2C47A', '#F6F1E6', '#7A2E3A'];
+const CONFETTI = ['#062b4d', '#015b9a', '#da8d67', '#f6c9ae', '#ffffff', '#8cc0ec'];
 
 // ---------- formats ----------
 const sp = (side, label, sec) => ({ side, label, sec });
@@ -56,6 +56,7 @@ export async function newDebatePage(view, query) {
 
       <section class="step"><h2><span class="num">٣</span>نظام المناظرة</h2>
         <div class="formats" role="radiogroup" aria-label="النظام">${Object.entries(FORMATS).map(([k, f]) => html`<button type="button" role="radio" data-fmt="${k}" aria-checked="${k === d.format}" class="${k === d.format ? 'on' : ''}"><b>${f.name}</b><small>${f.hint}</small></button>`)}</div>
+        ${S.me ? html`<div><button type="button" class="btn soft sm" data-booked>${icon('users')}ضع أسماء المتحدثين من حجوزات النادي</button></div>` : ''}
         <ol class="segs" data-segs>${rows()}</ol>
         <div class="row between"><button type="button" class="btn ghost sm" data-add>${icon('plus')}أضف فقرة</button><span class="muted small" data-total>المجموع ${n(Math.round(total() / 60))} دقيقة</span></div>
       </section>
@@ -83,6 +84,19 @@ export async function newDebatePage(view, query) {
     if (d.speeches.length < 2) return toast('يلزم فقرة واحدة على الأقل', 'err');
     d.speeches.splice(+b.closest('[data-i]').dataset.i, 1); redraw();
   });
+  // Speakers whose booking for the next club meeting is confirmed: the first proposition speech is proposition speaker 1, and so on.
+  const booked = view.querySelector('[data-booked]');
+  if (booked) booked.onclick = async () => {
+    const list = await act(booked, () => api('/meetings')); if (!list) return;
+    const who = {}; if (list[0]) for (const r of list[0].roles) if (r.member && ['confirmed', 'completed'].includes(r.state)) who[r.role_key] = r.member.name;
+    if (!Object.keys(who).some(k => /^(prop|opp)_/.test(k))) return toast(list[0] ? 'لا يوجد متحدثون مؤكدون في الجلسة القادمة بعد.' : 'لا توجد جلسة قادمة في النادي.', 'err');
+    d.format = 'club'; d.speeches = FORMATS.club.list();
+    view.querySelectorAll('[data-fmt]').forEach(x => { const on = x.dataset.fmt === 'club'; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
+    const at = { prop: 0, opp: 0 };
+    for (const s of d.speeches) if (at[s.side] < 3) { const name = who[`${s.side}_${++at[s.side]}`]; if (name) s.label = `${name.slice(0, 40)} — ${s.label.split(' — ')[0]}`; }
+    if (!f.motion.value.trim() && list[0].topic) f.motion.value = list[0].topic.slice(0, 300);
+    redraw(); toast('أُضيفت أسماء المتحدثين');
+  };
   view.querySelector('[data-add]').onclick = () => { if (d.speeches.length >= 20) return; d.speeches.push(sp('free', 'فقرة جديدة', 120)); redraw(); };
   view.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => {
     d.format = b.dataset.fmt; d.speeches = FORMATS[d.format].list();
@@ -107,6 +121,9 @@ export async function newDebatePage(view, query) {
   f.onsubmit = async e => {
     e.preventDefault();
     if (d.speeches.some(s => !s.label.trim())) return toast('اكتب اسماً لكل فقرة', 'err');
+    const off = [...segs.querySelectorAll('[data-f=min]')].find(i => !(i.valueAsNumber >= 0.5 && i.valueAsNumber <= 60));
+    if (off) { toast(errText({ code: 'invalid_sec' }), 'err'); return off.focus(); }
+    if ((f.prop.value.trim() || 'الموالاة') === (f.opp.value.trim() || 'المعارضة')) { toast(errText({ code: 'same_team' }), 'err'); return f.opp.focus(); }
     const body = { prop: f.prop.value.trim() || 'الموالاة', opp: f.opp.value.trim() || 'المعارضة', motion: f.motion.value.trim(), speeches: d.speeches.map((s, i) => Object.assign({ id: 's' + i }, s)) };
     const r = await act(view.querySelector('[data-go]'), () => api('/arena/rooms', { method: 'POST', body }));
     if (!r) return;
@@ -118,18 +135,35 @@ export async function newDebatePage(view, query) {
 
 // ================= Live room engine (shared by the stage and the remote) =================
 function liveRoom(code, onRoom, onGone) {
-  let es = null, closed = false, offset = 0;
+  let es = null, closed = false, offset = 0, retry = 0, notice = 0, lost = false;
+  const close = () => { closed = true; es && es.close(); clearTimeout(retry); clearTimeout(notice); };
   const handle = room => {
-    if (room.gone) return onGone();
+    if (closed) return;
+    if (room.gone) { close(); return onGone(); }
     offset = room.now - Date.now();
     onRoom(room);
   };
   const open = () => {
     es = new EventSource(`/api/arena/rooms/${code}/stream`);
-    es.onmessage = e => { try { handle(JSON.parse(e.data)); } catch {} };
+    es.onmessage = e => {
+      clearTimeout(notice); notice = 0;
+      if (lost) { lost = false; toast('عاد الاتصال'); }
+      try { handle(JSON.parse(e.data)); } catch {}
+    };
+    // The clock keeps counting from timestamps while offline. The browser reconnects by itself after a dropped network,
+    // but gives up for good after an error reply, so check the room and open the stream again.
+    es.onerror = () => {
+      if (closed) return;
+      if (!notice) notice = setTimeout(() => { lost = true; toast(errText({ code: 'offline' }), 'err'); }, 4000);
+      if (es.readyState === EventSource.CLOSED) retry = setTimeout(check, 3000);
+    };
+  };
+  const check = async () => {
+    try { await api('/arena/rooms/' + code); if (!closed) open(); }
+    catch (e) { if (closed) return; if (e.status === 404) { close(); onGone(); } else retry = setTimeout(check, 3000); }
   };
   open();
-  return { offset: () => offset, set: handle, close: () => { closed = true; es && es.close(); } };
+  return { offset: () => offset, set: handle, close };
 }
 
 function speechInfo(room, offset, overtime = true) {
@@ -161,14 +195,20 @@ function bellWatcher() {
 }
 
 async function control(code, action, extra = {}) {
-  return api(`/arena/rooms/${code}/control`, { method: 'POST', body: Object.assign({ token: tokenFor(code), action }, extra) });
+  return asController(code, () => api(`/arena/rooms/${code}/control`, { method: 'POST', body: Object.assign({ token: tokenFor(code), action }, extra) }));
+}
+// A refused pairing (an old one, for a code now used by another debate) is forgotten, so entering the code pairs again.
+async function asController(code, fn) {
+  try { return await fn(); } catch (e) { if (e.code === 'not_controller') dropToken(code); throw e; }
 }
 
-function resultSheet(code, room, done) {
-  const b = room.ballots || [];
+async function resultSheet(code, room, done) {
+  const got = await act(null, () => asController(code, () => api(`/arena/rooms/${code}/ballots`, { method: 'POST', body: { token: tokenFor(code) } })));
+  if (!got) return;
+  const b = got.ballots;
   const pv = b.filter(x => x.winner === 'prop').length, ov = b.length - pv;
   const avg = k => { const v = b.map(x => x[k]).filter(x => x != null); return v.length ? Math.round(v.reduce((a, c) => a + c, 0) / v.length) : null; };
-  const suggest = b.length ? (pv >= ov ? 'prop' : 'opp') : '';
+  const suggest = pv === ov ? '' : pv > ov ? 'prop' : 'opp'; // a tie is for the chief judge to decide, so nothing is preselected
   const m = modal(html`<h2 class="h2">إعلان النتيجة</h2>
     ${b.length ? html`<div class="tally"><div class="s-prop"><b>${n(pv)}</b><span>${room.prop}</span>${avg('prop_score') != null ? html`<small>متوسط ${n(avg('prop_score'))}</small>` : ''}</div>
       <div class="s-opp"><b>${n(ov)}</b><span>${room.opp}</span>${avg('opp_score') != null ? html`<small>متوسط ${n(avg('opp_score'))}</small>` : ''}</div></div>
@@ -184,7 +224,7 @@ function resultSheet(code, room, done) {
   m.el.querySelector('[data-res]').onsubmit = async e => {
     e.preventDefault(); const f = e.target;
     if (!f.winner.value) return toast('اختر الفريق الفائز', 'err');
-    const r = await act(f.querySelector('button'), () => api(`/arena/rooms/${code}/result`, { method: 'POST', body: { token: tokenFor(code), winner: f.winner.value, best: f.best.value, note: f.note.value } }));
+    const r = await act(f.querySelector('button'), () => asController(code, () => api(`/arena/rooms/${code}/result`, { method: 'POST', body: { token: tokenFor(code), winner: f.winner.value, best: f.best.value, note: f.note.value } })));
     if (r) { m.close(); done && done(r); }
   };
 }
@@ -197,9 +237,38 @@ async function pairSheet(code) {
   modal(html`<div class="pair">
     <p class="eyebrow">ربط الهاتف باللابتوب</p>
     <div class="bigcode" dir="ltr" aria-label="رمز الربط">${code.split('').map(c => html`<span>${c}</span>`)}</div>
-    <ol class="steps"><li>افتح <b dir="ltr">${host}/arena</b> في متصفح الهاتف.</li><li>اضغط «انضم برمز» وأدخل الرقم أعلاه.</li><li>اختر «جهاز التحكم» للتشغيل والإيقاف، أو «بطاقة الحكم» للتحكيم.</li></ol>
+    <ol class="steps"><li>افتح <b dir="ltr">${host}/arena</b> في متصفح الهاتف.</li><li>اضغط «انضم برمز» وأدخل الرقم أعلاه.</li><li>اختر «جهاز التحكم» للتشغيل والإيقاف، أو «بطاقة الحكم» للتحكيم.</li><li>لجهاز التحكم: اضغط «اسمح» هنا عندما يظهر الرقم نفسه على الشاشتين.</li></ol>
     <p class="muted small">أو افتح الرابط مباشرة: <span dir="ltr" class="mono">${url}</span></p>
     <p class="muted small">${origin !== location.origin ? 'اتصل بشبكة الواي فاي نفسها التي يتصل بها هذا الجهاز.' : 'الهاتف واللابتوب يجب أن يصلا للموقع نفسه.'}</p></div>`);
+}
+
+// Devices asking for control, shown above everything on a screen that already has it.
+function askPanel(code) {
+  const el = document.createElement('div');
+  el.className = 'asks'; el.setAttribute('role', 'status'); document.body.appendChild(el);
+  let shown = '', turn = 0, timer = 0;
+  const draw = asks => {
+    const key = asks.map(a => a.id).join();
+    if (key === shown) return; shown = key;
+    el.innerHTML = String(html`${asks.map(a => html`<div class="ask"><p>جهاز يطلب التحكم بالمؤقت<br><small>تأكد أن هذا الرقم ظاهر على هاتفك:</small></p><b dir="ltr">${a.pin}</b>
+      <div><button class="btn gold sm" data-ask="${a.id}" data-allow="1">اسمح</button><button class="btn ghost sm" data-ask="${a.id}">ارفض</button></div></div>`)}`);
+  };
+  const update = async room => {
+    clearTimeout(timer); const mine = ++turn;
+    if (!room.asking || !tokenFor(code)) return draw([]);
+    try {
+      const r = await asController(code, () => api(`/arena/rooms/${code}/asks`, { method: 'POST', body: { token: tokenFor(code) } }));
+      if (mine !== turn) return;
+      draw(r.asks); if (r.asks.length) timer = setTimeout(() => update(room), 15000); // requests lapse after two minutes
+    } catch { if (mine === turn) draw([]); }
+  };
+  el.onclick = async e => {
+    const b = e.target.closest('[data-ask]'); if (!b) return;
+    const allow = !!b.dataset.allow;
+    const ok = await act(b, () => asController(code, () => api(`/arena/rooms/${code}/asks/${b.dataset.ask}`, { method: 'POST', body: { token: tokenFor(code), allow } })), allow ? 'تم ربط الجهاز' : 'رُفض الطلب');
+    shown = ''; update({ asking: 1 }); return ok;
+  };
+  return { update, close: () => { turn++; clearTimeout(timer); el.remove(); } };
 }
 
 // ================= The stage (laptop / projector) =================
@@ -208,7 +277,7 @@ export async function roomPage(view, code) {
   try { room = await api('/arena/rooms/' + code); }
   catch (e) { view.innerHTML = String(html`<div class="stage-gone">${emptyState(errText(e), html`<a class="btn gold" href="#/">العودة للرئيسية</a>`)}</div>`); return; }
   const isCtl = () => !!tokenFor(code);
-  const ring = bellWatcher();
+  const ring = bellWatcher(), panel = askPanel(code);
   let seenResult = room.status === 'done' ? JSON.stringify(room.result) : null;
   let wake = null;
   const lockScreen = async () => { try { wake = await navigator.wakeLock?.request('screen'); } catch {} };
@@ -265,7 +334,7 @@ export async function roomPage(view, code) {
   };
 
   const live = liveRoom(code, r => {
-    room = r;
+    room = r; panel.update(r);
     const key = r.status === 'done' ? JSON.stringify(r.result) : null;
     draw();
     if (key && key !== seenResult) { seenResult = key; if (settings().sound) fanfare(); confetti({ colors: CONFETTI }); }
@@ -275,7 +344,7 @@ export async function roomPage(view, code) {
   const timer = setInterval(tick, 200);
   addRecent({ code, prop: room.prop, opp: room.opp, motion: room.motion });
 
-  const doCtl = async (action, extra) => { const r = await act(null, () => control(code, action, extra)); if (r) live.set(r); };
+  const doCtl = async (action, extra) => { const r = await act(null, () => control(code, action, { at: room.state.i, ...extra })); if (r) live.set(r); else if (!isCtl()) draw(); };
   const onClick = e => {
     audio();
     const a = e.target.closest('[data-a]'); if (a) return doCtl(a.dataset.a);
@@ -291,7 +360,7 @@ export async function roomPage(view, code) {
     }
   };
   const onKey = e => {
-    if (!isCtl() || e.target.closest('input, textarea, select') || document.querySelector('.sheet-wrap')) return;
+    if (!isCtl() || e.target.closest('input, textarea, select, .asks') || document.querySelector('.sheet-wrap')) return;
     if (e.code === 'Space') { e.preventDefault(); doCtl(room.state.running ? 'pause' : 'start'); }
     else if (e.key === 'ArrowLeft') doCtl('next');
     else if (e.key === 'ArrowRight') doCtl('prev');
@@ -301,18 +370,43 @@ export async function roomPage(view, code) {
   view.addEventListener('click', onClick);
   document.addEventListener('keydown', onKey);
   return () => {
-    clearInterval(timer); live.close(); view.removeEventListener('click', onClick); document.removeEventListener('keydown', onKey);
+    clearInterval(timer); live.close(); panel.close(); view.removeEventListener('click', onClick); document.removeEventListener('keydown', onKey);
     document.removeEventListener('visibilitychange', onVis); try { wake && wake.release(); } catch {}
   };
 }
 
 // ================= Phone remote =================
+// Ask the screen that runs the debate for control, and wait for its answer.
+async function askControl(view, code) {
+  const ask = await api(`/arena/rooms/${code}/pair`, { method: 'POST', body: {} });
+  let stop = false, inner = null, timer = 0;
+  view.innerHTML = String(html`<div class="remote waiting"><div class="wait-box"><p class="eyebrow">بانتظار الموافقة</p><div class="bigcode" dir="ltr" aria-label="رقم التأكيد">${ask.pin.split('').map(c => html`<span>${c}</span>`)}</div>
+    <h1 class="remote-label">اضغط «اسمح» على شاشة المناظرة</h1><p>تأكد أن الرقم نفسه يظهر هناك.</p><a class="btn ghost-light" href="#/join/${code}">إلغاء</a></div></div>`);
+  const check = async () => {
+    let r;
+    try { r = await api(`/arena/rooms/${code}/pair/status`, { method: 'POST', body: { token: ask.token } }); }
+    catch (e) { if (stop) return; if (e.status !== 404) { timer = setTimeout(check, 3000); return; } r = { status: 'refused' }; }
+    if (stop) return;
+    if (r.status === 'waiting') { timer = setTimeout(check, 1500); return; }
+    if (r.status === 'allowed') {
+      setToken(code, ask.token); toast('تم ربط هذا الجهاز بالمناظرة');
+      const done = await remotePage(view, code);
+      if (stop) done && done(); else inner = done;
+      return;
+    }
+    view.innerHTML = String(html`<div class="remote waiting"><div class="wait-box"><h1 class="remote-label">لم تتم الموافقة على هذا الجهاز</h1><p>ربما رُفض الطلب أو انتهت مدته (دقيقتان).</p>
+      <button class="btn gold" data-again>اطلب مرة أخرى</button><a class="btn ghost-light" href="#/join/${code}">رجوع</a></div></div>`);
+    view.querySelector('[data-again]').onclick = async () => { const done = await remotePage(view, code); if (stop) done && done(); else inner = done; };
+  };
+  timer = setTimeout(check, 1500);
+  return () => { stop = true; clearTimeout(timer); inner && inner(); };
+}
 export async function remotePage(view, code) {
   if (!/^\d{4}$/.test(code || '')) { location.hash = '#/join'; return; }
   let room;
   try {
-    if (tokenFor(code)) room = await api('/arena/rooms/' + code);
-    else { const r = await api(`/arena/rooms/${code}/pair`, { method: 'POST', body: {} }); setToken(code, r.token); room = r.room; toast('تم ربط هذا الجهاز بالمناظرة'); }
+    if (!tokenFor(code)) return await askControl(view, code);
+    room = await api('/arena/rooms/' + code);
   } catch (e) {
     view.innerHTML = String(html`<div class="remote"><div class="empty err">${icon('x')}<p>${errText(e)}</p><a class="btn gold" href="#/join">أدخل رمزاً آخر</a></div></div>`); return;
   }
@@ -359,8 +453,8 @@ export async function remotePage(view, code) {
   const timer = setInterval(tick, 250);
   const doCtl = async (action, extra) => {
     if (navigator.vibrate && settings().vibrate) navigator.vibrate(15);
-    const r = await act(null, () => control(code, action, extra));
-    if (r) live.set(r);
+    const r = await act(null, () => control(code, action, { at: room.state.i, ...extra }));
+    if (r) live.set(r); else if (!tokenFor(code)) location.hash = '#/join';
   };
   const onClick = e => {
     const a = e.target.closest('[data-a]'); if (a) return doCtl(a.dataset.a);
@@ -374,11 +468,16 @@ export async function remotePage(view, code) {
 }
 
 // ================= Judge ballot =================
+// The same checks as the server, so a mistake is explained before sending.
+export function scoreError(winner, prop, opp) {
+  if ((prop === '') !== (opp === '')) return 'score_incomplete';
+  return prop !== '' && (winner === 'prop' ? +prop < +opp : +opp < +prop) ? 'score_mismatch' : null;
+}
 export async function judgePage(view, code) {
   let room;
   try { room = await api('/arena/rooms/' + code); }
   catch (e) { view.innerHTML = String(html`${pageHead('بطاقة الحكم')}<div class="empty err">${icon('x')}<p>${errText(e)}</p><a class="btn primary" href="#/join">رمز آخر</a></div>`); return; }
-  const doneKey = 'arena.voted.' + code + '.' + room.speeches.length + '.' + (room.motion || '').length;
+  const doneKey = 'arena.voted.' + code + '.' + room.created, draftKey = 'arena.ballot.' + code + '.' + room.created;
   if (room.status === 'done' || localStorage.getItem(doneKey)) {
     view.innerHTML = String(html`${pageHead('بطاقة الحكم', html`المناظرة <b dir="ltr">${code}</b>`)}
       ${emptyState(room.status === 'done' ? 'أُعلنت النتيجة وأُغلق التصويت.' : 'وصلت بطاقتك. شكراً لتحكيمك!', html`<a class="btn primary" href="#/room/${code}">شاشة المناظرة</a>`)}`);
@@ -399,13 +498,21 @@ export async function judgePage(view, code) {
       <button class="btn primary lg block">${icon('gavel')}أرسل البطاقة</button>
       <p class="muted small">ترسل بطاقة واحدة من كل جهاز. الدرجات اختيارية، والفائز يجب أن يحصل على الدرجة الأعلى.</p>
     </form>`);
-  view.querySelector('[data-ballot]').onsubmit = async e => {
+  // Keep what the judge has typed if the page is refreshed or the phone reloads it.
+  const form = view.querySelector('[data-ballot]'), FIELDS = ['judge', 'winner', 'prop_score', 'opp_score', 'best', 'note'];
+  try { const d = JSON.parse(sessionStorage.getItem(draftKey)); if (d) for (const k of FIELDS) if (typeof d[k] === 'string') form[k].value = d[k]; } catch {}
+  form.oninput = () => { try { sessionStorage.setItem(draftKey, JSON.stringify(Object.fromEntries(FIELDS.map(k => [k, form[k].value])))); } catch {} };
+  form.onsubmit = async e => {
     e.preventDefault(); const f = e.target;
     if (!f.winner.value) return toast('اختر الفريق الفائز', 'err');
+    const bad = scoreError(f.winner.value, f.prop_score.value, f.opp_score.value);
+    if (bad) return toast(errText({ code: bad }), 'err');
     localStorage.setItem('arena.judgeName', f.judge.value.trim());
     const body = { device: device(), judge: f.judge.value.trim(), winner: f.winner.value, prop_score: f.prop_score.value, opp_score: f.opp_score.value, best: f.best.value, note: f.note.value };
-    const ok = await act(f.querySelector('button'), () => api(`/arena/rooms/${code}/ballot`, { method: 'POST', body }));
-    if (ok) { localStorage.setItem(doneKey, '1'); toast('وصلت بطاقتك'); judgePage(view, code); }
+    const ok = await act(f.querySelector('button'), () => api(`/arena/rooms/${code}/ballot`, { method: 'POST', body })
+      .catch(err => { if (err.code === 'already_voted') localStorage.setItem(doneKey, '1'); throw err; })); // the first try may have arrived although its reply was lost
+    if (ok) { localStorage.setItem(doneKey, '1'); toast('وصلت بطاقتك'); }
+    if (localStorage.getItem(doneKey)) { sessionStorage.removeItem(draftKey); judgePage(view, code); }
   };
 }
 

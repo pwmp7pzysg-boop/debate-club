@@ -33,6 +33,9 @@ const ERR = {
   score_mismatch: 'الفائز يجب أن يحصل على الدرجة الأعلى.', invalid_winner: 'اختر الفريق الفائز.', need_two_teams: 'أضف فريقين على الأقل.',
   round_unfinished: 'أكمل نتائج الجولة الحالية أولاً.', team_in_round: 'لا يمكن حذف فريق شارك في جولة.', duplicate_team: 'يوجد فريق بهذا الاسم.',
   only_last_round: 'يمكن حذف الجولة الأخيرة فقط.', too_many: 'العدد أكبر من المسموح.', unauthorized: 'سجّل الدخول بحساب النادي أولاً.', forbidden: 'ليست لديك صلاحية.',
+  score_incomplete: 'أدخل درجتي الفريقين معاً، أو اتركهما فارغتين.', invalid_score: 'الدرجة خارج النطاق المسموح.', duplicate_judge: 'يوجد حكم بهذا الاسم. اكتب الاسم كاملاً.',
+  match_decided: 'سُجّلت نتيجة هذه المباراة مسبقاً.', tournament_finished: 'البطولة منتهية. أعد فتحها أولاً.', same_team: 'اختر اسمين مختلفين للفريقين.',
+  invalid_sec: 'مدة كل فقرة بين نصف دقيقة و٦٠ دقيقة.',
   missing_text: 'اكتب نص القضية.', missing_name: 'اكتب الاسم.', missing_judge: 'اكتب اسم الحكم.', invalid_speeches: 'راجع فقرات المناظرة.', busy: 'كل الرموز مشغولة الآن. حاول بعد دقيقة.',
 };
 export function errText(e) {
@@ -90,7 +93,9 @@ export function icon(name, cls = '') {
 // ---------- local settings & storage ----------
 const SET_KEY = 'arena.settings';
 const DEFAULTS = { sound: true, vibrate: true, theme: 'auto', bells: true, overtime: true };
-export const settings = () => Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem(SET_KEY) || '{}'));
+// Saved data that got damaged must not stop a page from opening.
+const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
+export const settings = () => Object.assign({}, DEFAULTS, stored(SET_KEY, {}));
 export function saveSettings(patch) { localStorage.setItem(SET_KEY, JSON.stringify(Object.assign(settings(), patch))); applyTheme(); }
 export function applyTheme() {
   const th = settings().theme;
@@ -99,12 +104,13 @@ export function applyTheme() {
 }
 export const tokenFor = code => localStorage.getItem('arena.tok.' + code);
 export const setToken = (code, tok) => localStorage.setItem('arena.tok.' + code, tok);
+export const dropToken = code => localStorage.removeItem('arena.tok.' + code);
 export function device() {
   let d = localStorage.getItem('arena.device');
   if (!d) { d = crypto.getRandomValues(new Uint32Array(4)).join('-'); localStorage.setItem('arena.device', d); }
   return d;
 }
-export function recent() { return JSON.parse(localStorage.getItem('arena.recent') || '[]'); }
+export function recent() { const r = stored('arena.recent', []); return Array.isArray(r) ? r : []; }
 export function addRecent(item) {
   const list = recent().filter(r => r.code !== item.code);
   list.unshift(Object.assign({ at: Date.now() }, item));

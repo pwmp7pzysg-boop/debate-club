@@ -89,9 +89,13 @@ try {
   ok((await noor.put('/admin/levels', [])).status === 403, 'Noor cannot edit levels (super only)');
 
   section('Meeting & roles');
+  // The seeded meeting has a fixed date, so check that and then move it to today: booking and completing both need the day itself.
+  const day = n => new Date(Date.now() + 3 * 3600e3 + n * 864e5).toISOString().slice(0, 10);
+  const seedDb = new DatabaseSync(join(data, 'club.db'));
+  ok(seedDb.prepare("SELECT date FROM meetings WHERE title_en = 'Second Official Meeting'").get()?.date === '2026-12-08', 'seed meeting on 8 Dec 2026');
+  seedDb.prepare("UPDATE meetings SET date = ? WHERE title_en = 'Second Official Meeting'").run(day(0)); seedDb.close();
   const meetings = (await ali.get('/meetings?scope=upcoming')).body;
   const mt = meetings.find(m => m.title_en.includes('Second Official Meeting'));
-  ok(!!mt && mt.date === '2026-12-08', 'seed meeting on 8 Dec 2026');
   ok(mt.roles.length === 12 && mt.roles.filter(r => r.bookable).length === 11, '12 roles, 11 bookable');
   const pres = mt.roles.find(r => r.role_key === 'president');
   ok(pres.state === 'fixed' && pres.fixed_name === 'لولوه البلوشي', 'President fixed: لولوه البلوشي');
@@ -247,7 +251,7 @@ try {
   db.close();
 
   section('Meeting lifecycle & history');
-  const nm = await owner.post('/admin/meetings', { title_en: 'Third Meeting', title_ar: 'الاجتماع الثالث', date: '2026-12-22', time: '19:00' });
+  const nm = await owner.post('/admin/meetings', { title_en: 'Third Meeting', title_ar: 'الاجتماع الثالث', date: day(14), time: '19:00' });
   ok(nm.status === 200, 'new meeting created');
   ok((await ali.get('/meetings/' + nm.body.id)).body.roles.length === 12, 'new meeting gets the 12 official roles');
   await owner.patch('/admin/meetings/' + nm.body.id, { booking_open: false });
