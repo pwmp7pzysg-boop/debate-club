@@ -156,7 +156,7 @@ export function sessionWidget(el, { id = null, mode = id ? 'one' : 'list', extra
     if (!m) { el.innerHTML = String(mode === 'home' ? html`<section class="next"><p class="over">${t('home.next_meeting')}</p><h2>${t('meet.none')}</h2><div class="next-foot"><p>${t('home.none_hint')}</p>${can('meetings') ? html`<a class="btn primary" href="#/admin/meetings">${icon('plus')}${t('adm.new_meeting')}</a>` : ''}</div></section>` : html`<section class="card">${empty(t('meet.none'), can('meetings') ? html`<a class="btn primary" href="#/admin/meetings">${t('adm.new_meeting')}</a>` : '')}</section>`); return; }
     if (mode === 'home') {
       const n = left(m), canBook = m.booking_open && !m.my && n;
-      el.innerHTML = String(html`<section class="next"><p class="over">${m.today ? t('home.today') : t('home.next_meeting')}</p><h2>${tx(m, 'title')}</h2>
+      el.innerHTML = String(html`<section class="next"><p class="over">${m.today ? t('home.today') : t('home.next_meeting')}</p><h2>${tx(m, 'title')}</h2>${m.topic ? html`<p class="next-topic">${m.topic}</p>` : ''}
           <ul class="facts"><li>${icon('calendar')}${shortDay(m.date)}</li>${m.time ? html`<li>${icon('timer')}<span dir="ltr">${m.time}</span></li>` : ''}${m.venue ? html`<li>${icon('pin')}${m.venue}</li>` : ''}</ul>
           <div class="next-foot">${canBook ? html`<button class="btn primary big" data-show aria-expanded="${showRoles}">${t('home.book')}</button>` : m.my ? html`<a class="btn primary big" href="#/book/${m.id}">${t('s.open')}</a>` : html`<a class="btn ghost" href="#/book/${m.id}">${t('s.open')}</a>`}
             <p>${m.my ? html`${icon('check')} ${t('s.mine')}: ${tx(m.my)}` : !m.booking_open ? t('book.closed') : n ? html`<b>${num(n)}</b> ${t('home.roles_free')}` : t('s.all_full')}</p></div></section>
@@ -227,14 +227,22 @@ export function sessionWidget(el, { id = null, mode = id ? 'one' : 'list', extra
   return { cleanup: stop, ready };
 }
 
+// ---------- the club's poster: the debaters, the lettering, and whatever the page adds under it ----------
+export const poster = (inner = '', cls = '') => html`<section class="poster ${cls}"><div class="poster-art" aria-hidden="true"></div><div class="poster-in">
+  <h1><span class="poster-club" aria-hidden="true">${L('Club', 'نادي')}</span><img src="/app/art/wordmark-light.webp" width="1155" height="410" alt="${L(state.setup.club.en, state.setup.club.ar)}"></h1><p class="poster-tag">${t('slogan')}</p>${inner}</div></section>`;
+// Illustrated links, as on the poster.
+export const artCards = list => html`<nav class="acards" aria-label="${t('nav.quick')}">${list.map(([href, art, title, text, go]) => html`<a class="acard" href="${href}"><div><b>${title}</b><p>${text}</p><span class="btn ghost sm">${go}</span></div><img src="/app/art/${art}.webp" width="400" height="400" alt="" loading="lazy"></a>`)}</nav>`;
+
 // ---------- the general page for visitors: what is on, what is free, one button to sign in ----------
 export function publicPage(app) {
   const club = L(state.setup.club.en, state.setup.club.ar);
-  app.innerHTML = String(html`<header class="top"><div class="top-in"><a class="brand" href="#/"><img src="/_blob/38eb2fcc9b7da301b5838fcb67aa5538" alt=""><span>${club}</span></a>
+  app.innerHTML = String(html`<header class="top"><div class="top-in"><a class="brand" href="#/"><span class="wm" aria-hidden="true"></span><span class="sr">${club}</span></a>
       <div class="top-actions"><button class="icon-btn" data-lang aria-label="${t('lang.switch')}">${state.lang === 'ar' ? 'EN' : 'ع'}</button>
       <a class="btn primary sm" href="#/login">${t('auth.login_title')}</a></div></div></header>
-    <main class="pub" id="main"><header class="welcome"><h1>${t('nav.sessions')}</h1><p>${t('motto')}</p></header><div id="board"></div>
-      <h2 class="sec">${t('nav.tools')}</h2><nav class="shortcuts" aria-label="${t('nav.tools')}"><a href="/session.html">${icon('book')}${t('nav.guide')}</a><a href="/arena/">${icon('scale')}${t('nav.arena')}</a><a href="#/timer">${icon('timer')}${t('nav.timer')}</a></nav></main>`);
+    <main id="main">${poster(html`<div class="poster-a">${state.setup.registrationOpen ? html`<a class="btn primary big" href="#/register">${t('pub.join')}</a>` : html`<a class="btn primary big" href="#/login">${t('auth.login_title')}</a>`}<button class="btn ghost big" data-explore>${t('pub.explore')}</button></div>`)}
+      <div class="pub"><h2 class="ruled" id="coming" tabindex="-1">${t('s.coming')}</h2><div id="board"></div>
+      <h2 class="ruled">${t('nav.tools')}</h2>${artCards([['/session.html', 'talk', t('nav.guide'), t('tools.guide_d'), t('go.guide')], ['#/timer', 'mic', t('nav.timer'), t('tools.timer_d'), t('go.timer')], ['/arena/', 'trophy', t('nav.arena'), t('tools.arena_d'), t('go.arena')]])}</div></main>`);
+  $('[data-explore]', app).onclick = () => { const h = $('#coming', app); h.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); h.focus({ preventScroll: true }); };
   $('[data-lang]', app).onclick = () => { state.lang = state.lang === 'ar' ? 'en' : 'ar'; localStorage.setItem('lang', state.lang); document.documentElement.lang = state.lang; document.documentElement.dir = state.lang === 'ar' ? 'rtl' : 'ltr'; window.dispatchEvent(new Event('hashchange')); };
   return sessionWidget($('#board', app));
 }

@@ -1,4 +1,4 @@
-@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap");
 
 /* صناع الحجة — component styles. Every value comes from tokens.css. RTL first. */
 body { margin: 0; font-family: var(--font-sans); color: var(--ink); background: var(--surface-100); }
@@ -8,7 +8,7 @@ body { margin: 0; font-family: var(--font-sans); color: var(--ink); background: 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
   height: 44px; padding: 0 var(--space-5); border-radius: var(--radius-sm); border: 1px solid transparent;
   font: 600 15px/1 var(--font-sans); cursor: pointer; transition: background .15s, border-color .15s; }
-.btn-primary { background: var(--brand); color: var(--on-brand); }
+.btn-primary { background: var(--brand-btn); color: var(--on-brand); }
 .btn-primary:hover { background: var(--brand-strong); }
 .btn-secondary { background: var(--surface-000); color: var(--ink); border-color: var(--line); }
 .btn-secondary:hover { background: var(--surface-200); }
@@ -25,7 +25,7 @@ a.card:hover { border-color: var(--brand); }
 .card-title { font: 600 20px/1.35 var(--font-sans); margin: 0; }
 .card-sub { font: 500 14px/1.5 var(--font-sans); color: var(--ink-muted); margin: 0; }
 .card-icon { width: 24px; height: 24px; color: var(--brand-ink); margin-bottom: var(--space-2); }
-.card-hero { background: var(--brand); border-color: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-card); }
+.card-hero { background: var(--brand-btn); border-color: var(--brand-btn); color: var(--on-brand); box-shadow: var(--shadow-card); }
 .card-hero .card-sub { color: var(--on-brand); opacity: .85; }
 .card-hero .card-icon { color: var(--on-brand); }
 
@@ -55,7 +55,7 @@ a.card:hover { border-color: var(--brand); }
 .timer-controls { display: flex; align-items: center; gap: var(--space-4); }
 .round { width: 48px; height: 48px; border-radius: var(--radius-pill); border: 1px solid var(--line);
   background: var(--surface-000); color: var(--ink); display: grid; place-items: center; cursor: pointer; }
-.play { width: 80px; height: 80px; border-radius: var(--radius-pill); border: 0; background: var(--brand);
+.play { width: 80px; height: 80px; border-radius: var(--radius-pill); border: 0; background: var(--brand-btn);
   color: var(--on-brand); display: grid; place-items: center; cursor: pointer; }
 
 /* Speech tabs */
@@ -82,7 +82,7 @@ a.card:hover { border-color: var(--brand); }
 .hdr-name { font: 600 16px/1.2 var(--font-sans); }
 .hdr-nav { display: flex; gap: var(--space-1); margin-inline-start: auto; align-items: center; }
 .hdr-nav a { height: 40px; display: inline-flex; align-items: center; padding: 0 var(--space-3); border-radius: var(--radius-sm);
-  color: #b8c7d4; font: 600 14px/1 var(--font-sans); text-decoration: none; }
+  color: #d3dcea; font: 600 14px/1 var(--font-sans); text-decoration: none; }
 .hdr-nav a:hover { color: #ffffff; background: rgba(255,255,255,.08); }
 .hdr-nav a.is-on { color: var(--brand); background: rgba(255,255,255,.08); }
 .hdr-nav .btn { height: 40px; margin-inline-start: var(--space-2); text-decoration: none; }
@@ -165,7 +165,7 @@ a.card:hover { border-color: var(--brand); }
 
 /* Timer v2 — whole screen takes the speaker's side colour */
 .stage-side-prop { background: var(--accent); color: var(--on-accent); }
-.stage-side-opp { background: var(--brand); color: var(--on-brand); }
+.stage-side-opp { background: #a2401c; color: #fff8ee; }
 .stage-side-none { background: var(--navy); color: #ffffff; }
 
 /* ===== Calendar for Bees (page uses data-theme="stage") ===== */
@@ -194,7 +194,7 @@ a.card:hover { border-color: var(--brand); }
 .bee-day .wd { font: 600 11px/1 var(--font-sans); letter-spacing: .06em; opacity: .85; }
 .bee-day .dn { font: 700 18px/1 var(--font-sans); }
 .bee-day.is-active { background: rgba(224,138,88,.16); border-color: rgba(224,138,88,.5); }
-.bee-day.is-selected { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
+.bee-day.is-selected { background: var(--brand-btn); border-color: var(--brand-btn); color: var(--on-brand); }
 
 /* The hive: a ring of hex cells on a cylinder */
 .hive-stage { position: relative; perspective: 1500px; display: grid; place-items: center; touch-action: pan-y; cursor: grab; user-select: none; }
@@ -209,11 +209,11 @@ a.card:hover { border-color: var(--brand); }
 .hive-cell .dots { display: flex; gap: 3px; height: 7px; }
 .hive-cell .dots i { width: 7px; height: 7px; border-radius: 50%; }
 .hive-cell.is-empty > .rim { background: rgba(224,138,88,.12); }
-.hive-cell.is-empty .wax { background: rgba(16,45,67,.55); }
+.hive-cell.is-empty .wax { background: rgba(10,46,93,.55); }
 .hive-cell.is-active > .rim { background: var(--hive-glow); }
 .hive-cell.is-active { animation: ds-glow 2.4s ease-in-out infinite; }
 .hive-cell.is-selected > .rim { background: #fff; }
-.hive-cell.is-selected .wax { background: var(--brand); color: var(--on-brand); }
+.hive-cell.is-selected .wax { background: var(--brand-btn); color: var(--on-brand); }
 .hive-cell:focus-visible > .rim { background: #fff; }
 @keyframes ds-glow { 0%,100% { filter: drop-shadow(0 0 5px rgba(224,138,88,.5)); } 50% { filter: drop-shadow(0 0 18px rgba(224,138,88,.95)); } }
 .dot-pollination { background: var(--event-pollination); } .dot-meeting { background: var(--event-meeting); } .dot-bloom { background: var(--event-bloom); }
@@ -224,8 +224,8 @@ a.card:hover { border-color: var(--brand); }
 .event-card .t { font: 600 17px/1.35 var(--font-sans); }
 .event-card .w { font: 500 13px/1.5 var(--font-sans); opacity: .85; }
 .event-card.pollination { background: var(--event-pollination); color: var(--on-brand); }
-.event-card.meeting { background: #102d43; color: #fff; }
-.event-card.bloom { background: #f4efe4; color: #172b3a; }
+.event-card.meeting { background: #0a2e5d; color: #fff; }
+.event-card.bloom { background: #f4efe4; color: #12264a; }
 
 /* Member comb — profiles inside honeycomb cells */
 .comb { display: flex; flex-direction: column; }

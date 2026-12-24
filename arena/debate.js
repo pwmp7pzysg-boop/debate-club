@@ -4,7 +4,7 @@ import { html, raw, icon, S, api, loadMotions, settings, saveSettings, tokenFor,
 import { pickMotion } from './motions.js';
 import { bell, fanfare, confetti, audio } from '/app/fx.js';
 
-const CONFETTI = ['#062b4d', '#015b9a', '#da8d67', '#f6c9ae', '#ffffff', '#8cc0ec'];
+const CONFETTI = ['#0a2e5d', '#0f4c92', '#b5491f', '#f4b42b', '#fdeed6', '#a9c9ee'];
 
 // ---------- formats ----------
 const sp = (side, label, sec) => ({ side, label, sec });

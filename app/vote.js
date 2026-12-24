@@ -50,7 +50,7 @@ export async function pollPage(el, id) {
   mount(el, html`<div class="poll-page">${loading()}</div>`);
   let p;
   const draw = () => mount(el, html`<div class="poll-page">
-    <header class="pp-h"><img src="/_blob/38eb2fcc9b7da301b5838fcb67aa5538" alt=""><div><b>${club}</b>${p.meeting ? html`<small>${L(p.meeting.title_en, p.meeting.title_ar)}</small>` : ''}</div>
+    <header class="pp-h"><span class="wm" aria-hidden="true"></span><div><b class="sr">${club}</b>${p.meeting ? html`<small>${L(p.meeting.title_en, p.meeting.title_ar)}</small>` : ''}</div>
       <button class="icon-btn" id="ppLang">${state.lang === 'ar' ? 'EN' : 'ع'}</button></header>
     ${ballot(p)}
     ${state.me ? html`<p class="center"><a href="#/vote/${p.meeting_id}">${t('vote.all_polls')}</a></p>` : ''}</div>`);

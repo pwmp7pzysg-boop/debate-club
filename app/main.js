@@ -72,6 +72,7 @@ async function render() {
   app.className = 'shell';
   if (!$('#main', app)) paintShell();
   paintNav(head);
+  $('#main').dataset.page = head || 'home';
   const main = $('#main');
   main.scrollTo?.(0, 0); window.scrollTo(0, 0);
   main.focus({ preventScroll: true });
@@ -111,7 +112,7 @@ function paintShell() {
   const club = L(state.setup.club.en, state.setup.club.ar);
   app.innerHTML = String(html`
   <header class="top"><div class="top-in">
-    <a class="brand" href="#/"><img src="/_blob/38eb2fcc9b7da301b5838fcb67aa5538" alt=""><span>${club}</span></a>
+    <a class="brand" href="#/"><span class="wm" aria-hidden="true"></span><span class="sr">${club}</span></a>
     <nav class="mainnav" id="nav" aria-label="${t('nav.main')}"></nav>
     <div class="top-actions">
       <a class="icon-btn bell" id="bellBtn" href="#/notifications" aria-label="${t('nav.notifications')}">${icon('bell')}<span class="dotn" hidden></span></a>

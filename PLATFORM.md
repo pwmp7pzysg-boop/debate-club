@@ -62,7 +62,7 @@ Open <http://localhost:8000> in Safari. **The first account created becomes the 
 
 **Standing in for the president.** On the day, the session manager can take this on for that session: they can create, open, close and announce its votes. It gives no other admin rights, and the club owner is told.
 
-**Design.** Colours, type and radii live in `project/tokens.json`; `python3 build.py` writes `tokens.css`. Navy for structure, orange for actions, gold for achievements only.
+**Design.** Colours, type and radii live in `project/tokens.json`; `python3 build.py` writes `tokens.css`. The look follows the club's poster (December 2026): cream pages, deep blue `#0a2e5d`, golden yellow `#f4b42b`, brick red `#b5491f`, Vazirmatn. On cream the main button is blue; on blue it is yellow. Yellow is never used for text on cream. The illustrations and lettering are in `app/art/`.
 
 **Numbers.** Always 0–9. Format through `num`, `fmtDate` or `locale()` in `app/core.js`.
 
@@ -100,7 +100,7 @@ Values can be changed by the super admin.
 
 ## ميدان الحجة (`/arena`)
 
-The debate tool, in the club's colours (navy, burnt orange, white) and font. Its home page lists the next meeting's roles and the points table straight from the club site; booking happens there. **New debate** can fill in the confirmed speakers. It is Arabic-only, built for phones first, with a bottom bar on phones and a side menu on laptops. It uses the same accounts as the club.
+The debate tool, in the club's colours (deep blue, golden yellow, brick red, cream) and font. Its home page lists the next meeting's roles and the points table straight from the club site; booking happens there. **New debate** can fill in the confirmed speakers. It is Arabic-only, built for phones first, with a bottom bar on phones and a side menu on laptops. It uses the same accounts as the club.
 
 - **New debate:** set the two teams, run a coin toss (قرعة) to pick sides, choose the motion (typed, from the bank, or random) and the format (the club format, a two-speaker format, or a quick one; every speech can be edited). Press start.
 - **Phone ↔ laptop:** the laptop shows a 4-digit code. On the phone, open `/arena` → **انضم برمز** → enter the code → **جهاز التحكم**, then press **اسمح** on the laptop when both screens show the same two-digit number. The code alone gives no control; it lets people watch or judge. Start, pause, next speech and ±30 s update the laptop instantly. Both devices must reach the same address. When running locally, use the Mac's network address (for example `http://192.168.x.x:8000/arena`), not `localhost`.

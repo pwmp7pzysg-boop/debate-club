@@ -3,7 +3,7 @@ import { locale, api, state, t, L, tx, html, raw, esc, icon, avatar, badge, leve
   toast, modal, confirmBox, act, loading, empty, errorBox, formData, errorText, applyLocale, can } from './core.js';
 import { renderMountain } from './mountain.js';
 import { filesPanel } from './files.js';
-import { sessionWidget, intent, dateBox, roleTool, toolCard, teamPill } from './session.js';
+import { sessionWidget, intent, dateBox, roleTool, toolCard, teamPill, poster, artCards } from './session.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -17,7 +17,7 @@ export async function authPage(el, mode) {
   const ref = new URLSearchParams(location.hash.split('?')[1] || '').get('ref') || '';
   const title = mode === 'setup' ? t('auth.setup_title') : mode === 'register' ? t('auth.join_title') : t('auth.login_title');
   mount(el, html`<div class="auth">
-    <div class="auth-brand"><img src="/_blob/38eb2fcc9b7da301b5838fcb67aa5538" alt=""><h1>${L(s.club.en, s.club.ar)}</h1><p>${t('tagline')}</p></div>
+    ${poster('', 'small')}
     <form class="card auth-card" novalidate>
       ${joinOpen ? html`<nav class="tabs" aria-label="${t('auth.login_title')}">
         <a href="#/login" class="${mode === 'login' ? 'on' : ''}" ${mode === 'login' ? raw('aria-current="page"') : ''}>${t('auth.login_title')}</a>
@@ -56,10 +56,10 @@ export async function authPage(el, mode) {
 // ======================= Home =======================
 export async function homePage(el) {
   const first = state.me.name.trim().split(/\s+/)[0];
-  mount(el, html`<div class="narrow"><header class="welcome"><h1>${t('home.hello', { name: first })}</h1><p>${t('motto')}</p></header>
+  mount(el, html`${poster(html`<p class="poster-hi">${t('home.hello', { name: first })}</p>`, 'small')}<div>
     <div id="board"></div>
-    <nav class="shortcuts" aria-label="${t('nav.quick')}"><a href="#/profile">${icon('ticket')}${t('home.my_bookings')}</a><a href="#/timer">${icon('timer')}${t('nav.timer')}</a><a href="/session.html">${icon('book')}${t('nav.guide')}</a></nav>
-    <div id="news"></div></div>`);
+    <div id="news"></div></div>
+    <h2 class="ruled">${t('nav.quick')}</h2>${artCards([['/session.html', 'talk', t('nav.guide'), t('tools.guide_d'), t('go.guide')], ['#/timer', 'mic', t('nav.timer'), t('tools.timer_d'), t('go.timer')], ['#/profile', 'trophy', t('home.my_bookings'), t('home.mine_d'), t('go.profile')]])}`);
   const board = sessionWidget($('#board', el), { mode: 'home' });
   // Announcements of the last month, two at most; the rest are under Activity.
   api('/feed?kind=announcement').then(list => {
