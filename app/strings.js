@@ -94,7 +94,7 @@ export const STRINGS = {
   'err.draw_outdated': ['The draw changed. Check the teams again.', 'تغيّر السحب. راجع الفرق من جديد.'], 'err.not_a_judge': ['Choose one of the judges.', 'اختر أحد المحكمين.'], 'err.acting_not_today': ['Only on the day of the session.', 'يوم الجلسة فقط.'],
 
   // profile
-  'prof.achievements': ['Achievements', 'إنجازات'], 'prof.level': ['Level', 'المستوى'], 'prof.docs': ['Documents & certificates', 'المستندات والشهادات'],
+  'prof.achievements': ['Achievements', 'إنجازات'], 'prof.level': ['Level', 'المستوى'], 'prof.docs': ['Documents', 'المستندات'],
   'prof.photo': ['Change photo', 'تغيير الصورة'], 'prof.photo_saved': ['Photo updated', 'تم تحديث الصورة'], 'prof.joined': ['Joined', 'انضم'],
   'prof.no_bio': ['Add a short bio so members get to know you.', 'أضف نبذة قصيرة ليتعرف عليك الأعضاء.'], 'prof.edit': ['Edit profile', 'تعديل الملف'],
   'prof.roles_done': ['Roles', 'الأدوار'], 'prof.awards': ['Awards & badges', 'الجوائز والأوسمة'], 'prof.recruits': ['Recruits', 'المنضمّون عبرك'],
@@ -167,6 +167,13 @@ export const STRINGS = {
   'vote.linked_award': ['linked to an award', 'مرتبط بوسام'], 'vote.link_award': ['Winner receives award', 'الفائز يحصل على وسام'],
   'vote.options_lines': ['Options (one per line; you can add members afterwards)', 'الخيارات (خيار في كل سطر، ويمكن إضافة أعضاء لاحقاً)'],
   'vote.delete_confirm': ['Delete this poll?', 'حذف هذا الاستطلاع؟'], 'vote.publish_confirm': ['Publish the result to all members? This also closes voting.', 'نشر النتيجة لجميع الأعضاء؟ سيُغلق التصويت أيضاً.'],
+  'cert.title': ['Certificates', 'الشهادات'], 'adm.certificates': ['Certificates', 'الشهادات'], 'cert.one': ['Certificate', 'شهادة'], 'cert.issue': ['Issue a certificate', 'إصدار شهادة'],
+  'cert.name': ['Member’s name', 'اسم العضو'], 'cert.name_ph': ['Start writing the name', 'ابدأ بكتابة الاسم'], 'cert.which': ['Completed', 'ماذا أتمّ؟'], 'cert.track': ['A track', 'مسار'], 'cert.track_name': ['Track name', 'اسم المسار'], 'cert.track_ph': ['e.g. Rapid debates', 'مثال: المناظرات السريعة'],
+  'cert.go': ['Issue and add to the profile', 'أصدر الشهادة وأضفها للملف'], 'cert.preview': ['Preview', 'معاينة'], 'cert.issued': ['Issued certificates', 'الشهادات الصادرة'], 'cert.open': ['Open', 'عرض'], 'cert.revoke': ['Withdraw', 'سحب'], 'cert.revoke_q': ['Withdraw this certificate? It disappears from the member’s profile.', 'سحب هذه الشهادة؟ ستختفي من ملف العضو.'],
+  'cert.goes_to': ['Goes to the profile of', 'ستُضاف إلى ملف'], 'cert.change': ['Change', 'تغيير'], 'cert.no_member': ['No member has this name.', 'لا يوجد عضو بهذا الاسم.'], 'cert.pick_one': ['Choose the member from the list.', 'اختر العضو من القائمة.'],
+  'cert.early': ['{name} hasn’t reached this level yet (now: {level}).', '{name} لم يصل إلى هذا المستوى بعد (مستواه الآن: {level}).'], 'cert.anyway': ['Issue it anyway?', 'إصدارها على أي حال؟'], 'cert.done': ['Certificate added to the profile', 'أُضيفت الشهادة إلى الملف'],
+  'cert.none': ['No certificates yet.', 'لا توجد شهادات بعد.'], 'cert.none_own': ['Complete a level or a track and your certificate appears here.', 'أتمّ مستوى أو مساراً لتظهر شهادتك هنا.'], 'cert.pdf': ['Download PDF', 'تحميل PDF'], 'cert.png': ['Download picture', 'تحميل صورة'],
+  'err.already_certified': ['This member already has this certificate.', 'لدى هذا العضو هذه الشهادة.'],
   'vb.title': ['Session voting', 'تصويت الجلسة'], 'vb.sub': ['Pick the day, write the names, show the codes.', 'اختر اليوم، اكتب الأسماء، واعرض الباركودات.'], 'vb.lead': ['For organisers', 'للمنظمين'],
   'vb.card': ['Calendar, names and voting codes.', 'التقويم والأسماء وباركودات التصويت.'], 'vb.step_day': ['Session date', 'تاريخ الجلسة'], 'vb.step_names': ['Who took part', 'أسماء المشاركين'], 'vb.step_codes': ['Voting codes', 'باركودات التصويت'],
   'vb.has': ['Session day', 'يوم فيه جلسة'], 'vb.no_session': ['No session on this day. Choose a marked day.', 'لا توجد جلسة في هذا اليوم. اختر يوماً مميّزاً.'], 'vb.not_yours': ['This page opens for the session’s timekeeper on the day.', 'تُفتح هذه الصفحة لمنسق الوقت يوم الجلسة.'],

@@ -330,6 +330,7 @@ function mountain(userId) {
     levels: lvls.map((l, i) => ({ min_points: l.min_points, name_en: l.name_en, name_ar: l.name_ar, reached: i <= lv.index })) };
 }
 
+const CERT = 'id, kind, title_en, title_ar, tier, name, signer, code, issued_at';
 route('GET', '/api/members/:id', (ctx) => {
   const v = need(ctx);
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(int(ctx.params.id, 'id'));
@@ -339,6 +340,7 @@ route('GET', '/api/members/:id', (ctx) => {
   if (pub.limited) return pub;
   pub.history = history(u.id);
   pub.awards = userAwards(u.id);
+  pub.certificates = db.prepare(`SELECT ${CERT} FROM certificates WHERE user_id = ? AND revoked_at IS NULL ORDER BY issued_at DESC, id DESC`).all(u.id);
   pub.counts = L.counts(db, u.id);
   return pub;
 });
@@ -937,6 +939,48 @@ route('POST', '/api/admin/user-awards/:id/revoke', (ctx) => {
   if (!ua) notFound();
   db.prepare('DELETE FROM user_awards WHERE id = ?').run(ua.id);
   L.audit(db, a.id, 'award.revoke', `user:${ua.user_id}`, { award: ua.award_id, meeting: ua.meeting_id });
+  return { ok: true };
+});
+
+// --- Certificates: pick a member and a level (or name a track) and it is on their profile ---
+const signer = () => db.prepare("SELECT mr.fixed_name AS n FROM meeting_roles mr WHERE mr.role_key = 'president' AND mr.fixed_name IS NOT NULL ORDER BY mr.id DESC LIMIT 1").get()?.n || 'لولوه البلوشي';
+route('GET', '/api/admin/certificates', (ctx) => {
+  needArea(ctx, 'awards');
+  const lvls = L.levels(db);
+  return { signer: signer(), levels: lvls.map(l => ({ name_en: l.name_en, name_ar: l.name_ar, min_points: l.min_points })),
+    members: db.prepare("SELECT id, name, avatar FROM users WHERE status = 'active' ORDER BY name").all().map(u => ({ ...u, level: L.levelFor(lvls, L.totalPoints(db, u.id)).index })),
+    issued: db.prepare(`SELECT ${CERT}, user_id FROM certificates WHERE revoked_at IS NULL ORDER BY id DESC LIMIT 200`).all() };
+});
+route('POST', '/api/admin/certificates', (ctx) => {
+  const a = needArea(ctx, 'awards'), b = ctx.body;
+  return tx(() => {
+    const u = db.prepare("SELECT * FROM users WHERE id = ? AND status = 'active'").get(int(b.userId, 'userId'));
+    if (!u) bad('invalid_user');
+    if (u.id === a.id && a.role !== 'super_admin') bad('no_self_approval');
+    let title_ar, title_en, tier;
+    if (b.kind === 'level') {
+      tier = int(b.level, 'level'); const l = L.levels(db)[tier];
+      if (!l) bad('invalid_level');
+      title_ar = l.name_ar; title_en = l.name_en;
+    } else if (b.kind === 'track') {
+      title_ar = str(b.title, 60, 'title', { required: true }).replace(/\s+/g, ' '); title_en = title_ar; tier = int(b.color, 'color');
+      if (tier < 0 || tier > 11) bad('invalid_color');
+    } else bad('invalid_kind');
+    if (db.prepare('SELECT 1 FROM certificates WHERE user_id = ? AND kind = ? AND title_ar = ? AND revoked_at IS NULL').get(u.id, b.kind, title_ar)) bad('already_certified');
+    const name = (str(b.name, 80, 'name') || u.name).replace(/\s+/g, ' '), code = `SH-${L.kuwaitToday().slice(0, 4)}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const id = Number(db.prepare('INSERT INTO certificates (user_id, kind, title_en, title_ar, tier, name, signer, code, issued_by, issued_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
+      .run(u.id, b.kind, title_en, title_ar, tier, name, signer(), code, a.id, now()).lastInsertRowid);
+    L.notify(db, u.id, 'award', `New certificate: ${title_en}`, `شهادة جديدة: ${title_ar}`, '#/profile/certs');
+    L.audit(db, a.id, 'certificate.issue', `user:${u.id}`, { kind: b.kind, title: title_ar, code });
+    return db.prepare(`SELECT ${CERT}, user_id FROM certificates WHERE id = ?`).get(id);
+  })();
+});
+route('POST', '/api/admin/certificates/:id/revoke', (ctx) => {
+  const a = needArea(ctx, 'awards');
+  const c = db.prepare('SELECT * FROM certificates WHERE id = ? AND revoked_at IS NULL').get(int(ctx.params.id, 'id'));
+  if (!c) notFound();
+  db.prepare('UPDATE certificates SET revoked_at = ? WHERE id = ?').run(now(), c.id);
+  L.audit(db, a.id, 'certificate.revoke', `user:${c.user_id}`, { title: c.title_ar, code: c.code });
   return { ok: true };
 });
 

@@ -185,6 +185,16 @@ try {
     const cb = sql("SELECT id FROM bookings WHERE user_id = ? AND meeting_id = ? AND status = 'confirmed'", ID.d2, V1)[0].id; await P.d2.post(`/bookings/${cb}/cancel`);
     ok(sql('SELECT status FROM bookings WHERE id = ?', cb)[0].status !== 'cancelled' || (await P.d2.get(g)).status === 403, 'giving up the role ends it at once'); }
 
+  console.log('\n6e. Certificates');
+  { const C1 = '/admin/certificates', lv = { userId: ID.d1, kind: 'level', level: 1 };
+    ok((await P.d2.post(C1, lv)).status === 403 && (await P.helper.post(C1, lv)).status === 403 && (await anon.post(C1, lv)).status === 401 && (await P.d2.get(C1)).status === 403, 'only an awards admin can issue');
+    const c = (await owner.post(C1, lv)).body; ok(c.title_ar === 'المتحدث' && c.tier === 1 && c.name === 'عضو d1' && c.signer === 'لولوه البلوشي' && /^SH-\d{4}-[0-9A-F]{8}$/.test(c.code), 'pick a member and a level: name, colour, president and number are filled in');
+    ok((await owner.post(C1, lv)).error === 'already_certified' && (await owner.post(C1, { ...lv, level: 9 })).error === 'invalid_level' && (await owner.post(C1, { ...lv, level: -1 })).error === 'invalid_level' && (await owner.post(C1, { ...lv, kind: 'x' })).error === 'invalid_kind' && (await owner.post(C1, { ...lv, userId: 9999 })).error === 'invalid_user', 'no duplicates, unknown levels, kinds or members');
+    ok((await owner.post(C1, { userId: ID.d1, kind: 'track', title: 'المناظرات السريعة', color: 6, name: 'الاسم الكامل' })).body.name === 'الاسم الكامل' && (await owner.post(C1, { userId: ID.d1, kind: 'track', title: 'مسار', color: 99 })).error === 'invalid_color' && (await owner.post(C1, { userId: ID.d1, kind: 'track', color: 1 })).status === 400, 'a track has its own name and colour');
+    const seen = (await P.d2.get('/members/' + ID.d1)).body.certificates; ok(seen.length === 2 && !('issued_by' in seen[0]), 'both are on the member’s profile');
+    ok((await P.d1.get('/notifications')).body.some?.(n => n.link === '#/profile/certs') ?? JSON.stringify((await P.d1.get('/notifications')).body).includes('#/profile/certs'), 'the member is told');
+    ok((await P.d1.post(`${C1}/${c.id}/revoke`)).status === 403 && (await owner.post(`${C1}/${c.id}/revoke`)).status === 200 && (await owner.post(`${C1}/${c.id}/revoke`)).status === 404 && (await P.d1.get('/members/' + ID.d1)).body.certificates.length === 1 && (await owner.post(C1, lv)).status === 200, 'an admin can withdraw one and issue it again'); }
+
   console.log('\n6c. Notifications');
   const H = await newMeeting(6); await book(P.d1, H, 'judge'); await owner.patch('/admin/meetings/' + H, { time: '18:30' });
   let nt = (await P.d1.get('/notifications')).body; ok(nt.some(n => n.link === '#/book/' + H && !n.read) && nt.some(n => /18:30/.test(n.text_ar)), 'a changed session time reaches those who booked', nt.slice(0, 3));

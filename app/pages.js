@@ -3,6 +3,7 @@ import { locale, api, state, t, L, tx, html, raw, esc, icon, avatar, badge, leve
   toast, modal, confirmBox, act, loading, empty, errorBox, formData, errorText, applyLocale, can } from './core.js';
 import { renderMountain } from './mountain.js';
 import { filesPanel } from './files.js';
+import { certCards, wireCerts } from './cert.js';
 import { sessionWidget, intent, dateBox, roleTool, toolCard, teamPill, poster, artCards } from './session.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -143,14 +144,15 @@ export async function activityPage(el) {
 const THEMES = ['brand', 'navy', 'accent', 'gold', 'rose', 'forest'];
 
 let profTab = { id: 0, tab: 'awards' }; // the open tab survives a refresh of the same profile, e.g. after editing it
-export async function profilePage(el, id) {
+export async function profilePage(el, id, tab) {
   const own = !id || Number(id) === state.me.id;
   id = own ? state.me.id : Number(id);
   mount(el, loading());
   const [p, awards] = await Promise.all([api('/members/' + id), api('/awards?user=' + id)]);
   const earned = awards.filter(a => a.earned), locked = awards.filter(a => !a.earned), M = p.mountain;
   const files = own || can('members');
-  const tabs = [...(p.limited ? [] : [['awards', 'prof.awards'], ['record', 'prof.record'], ['roles', 'prof.past_roles']]), ...(files ? [['files', 'prof.docs']] : [])];
+  const tabs = [...(p.limited ? [] : [['awards', 'prof.awards'], ['certs', 'cert.title'], ['record', 'prof.record'], ['roles', 'prof.past_roles']]), ...(files ? [['files', 'prof.docs']] : [])];
+  if (tabs.some(x => x[0] === tab)) profTab = { id, tab };
   if (tabs.length && (profTab.id !== id || !tabs.some(x => x[0] === profTab.tab))) profTab = { id, tab: tabs[0][0] };
   const next = M.levels[M.index + 1], onlyYou = html`<span class="private">${icon('lock')}${t('prof.private')}</span>`;
   const panel = (k, body) => html`<div class="p-panel" role="tabpanel" id="pp-${k}" aria-labelledby="pt-${k}" hidden>${body}</div>`;
@@ -175,12 +177,15 @@ export async function profilePage(el, id) {
     ${earned.length ? html`<div class="p-grid">${earned.map(a => html`<figure>${badge(a, { size: 60 })}<figcaption>${tx(a)}${a.times > 1 ? html` <small>×${num(a.times)}</small>` : ''}</figcaption></figure>`)}</div>` : empty(own ? t('prof.no_awards_own') : t('prof.no_awards'))}
     ${own && locked.length ? html`<details><summary class="linkish">${t('awards.locked')} (${num(locked.length)})</summary><div class="p-grid ph-body">${locked.map(a => html`<figure>${badge(a, { locked: true, size: 48 })}<figcaption>${tx(a)}<small>${tx(a, 'desc')}</small></figcaption></figure>`)}</div></details>` : ''}
     ${own ? html`<p><a class="linkish" href="#/awards">${t('awards.see_all')}</a></p>` : ''}`)}
+  ${panel('certs', html`${p.certificates.length ? certCards(p.certificates) : empty(t(own ? 'cert.none_own' : 'cert.none'))}
+    ${can('awards') ? html`<p><a class="btn ghost" href="#/admin/certificates/${id}">${icon('plus')}${t('cert.issue')}</a></p>` : ''}`)}
   ${panel('record', html`${p.history.length ? html`<ul class="timeline">${p.history.map(h => html`<li><div><b>${L(h.title_en, h.title_ar)}</b><p class="muted">${tx(h)} · ${fmtDate(h.date)}</p></div><a class="btn ghost sm" href="#/history/${h.meeting_id}">${t('meet.details')}</a></li>`)}</ul>` : empty(own ? t('prof.no_history_own') : t('prof.no_history'), own ? html`<a class="btn primary" href="#/sessions">${t('home.book')}</a>` : '')}
     ${own ? html`<details id="ptsHist"><summary class="linkish">${t('prof.points_history')} &nbsp; ${onlyYou}</summary><div class="ph-body">${loading()}</div></details>` : ''}`)}
   ${panel('roles', byRole.length ? html`<ul class="timeline">${byRole.map(r => html`<li><div><b>${r.name}</b><p class="muted">${t('prof.last_time')} ${fmtDate(r.last)}</p></div><span class="pill">${t('prof.times', { n: num(r.n) })}</span></li>`)}</ul>` : empty(t('prof.no_history')))}`}
   ${files ? panel('files', html`<p>${own ? onlyYou : ''}</p><div id="files"></div>`) : ''}</section>` : ''}</div></div>`);
   $('#mtnBox', el).addEventListener('toggle', e => { if (e.target.open && !$('svg', $('#profMtn', el))) renderMountain($('#profMtn', el), { levels: M.levels, index: M.index, progress: M.progress,
     climbers: [{ id: p.id, name: p.name, avatar: p.avatar, theme: p.theme, points: p.points, index: M.index, progress: M.progress, me: true }] }); });
+  if (!p.limited) wireCerts(el, p.certificates, { save: own || can('awards') });
   if (files) filesPanel($('#files', el), { memberId: id }, { title: t('files.mine') });
 
   const show = (k, focus) => {

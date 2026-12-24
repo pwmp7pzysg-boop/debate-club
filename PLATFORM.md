@@ -38,7 +38,7 @@ Open <http://localhost:8000> in Safari. **The first account created becomes the 
 | **الجلسات**: upcoming (with roles to book) and past; one session's workspace | `#/sessions`, `#/sessions/past`, `#/book/<session>`, `#/history/<session>` |
 | **أدوات المناظرة**: timer, voting, judging, rapid debates, arena, guide | `#/tools` |
 | **المجتمع**: members, activity, leaderboard | `#/community/members`, `/activity`, `/leaderboard` |
-| **ملفي**: portfolio, upcoming role, Achievement Mountain, records, documents | `#/profile` |
+| **ملفي**: portfolio, upcoming role, Achievement Mountain, records, documents | `#/profile`, `#/profile/certs` |
 | Reached from those: club mountain, all awards, invite, voting | `#/mountain`, `#/awards`, `#/invite`, `#/vote/<session>` |
 | Notifications (the bell) | `#/notifications` |
 | Debate Timer (no sign-in needed) | `#/timer` |
@@ -81,6 +81,8 @@ Open <http://localhost:8000> in Safari. **The first account created becomes the 
 | Any other approved role | 8 |
 
 Values can be changed by the super admin.
+
+**Certificates.** Admin → إدارة الأعضاء → الشهادات (Awards area): write the member's name, choose the level or name a track, and the certificate is on their profile under الشهادات, where they can save it as a PDF or a picture. Each level has its own colour (`TIERS` in `app/cert.js`). It is drawn on the device; the database keeps only its details, frozen as issued. Certificates are never issued automatically, and an admin can withdraw one.
 
 **Levels.** Explorer starts at 0 points, Speaker at 50, Thinker at 150, Influencer at 250, Master Debater at 500 and Legend at 1000. The super admin can edit them.
 

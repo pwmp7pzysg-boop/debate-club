@@ -144,6 +144,17 @@ CREATE TABLE IF NOT EXISTS user_awards (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_award_per_occasion ON user_awards(user_id, award_id, IFNULL(meeting_id, 0));
 
+-- Electronic certificates. The names are kept as they were on the day, so changing a level later changes no certificate.
+CREATE TABLE IF NOT EXISTS certificates (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  kind TEXT NOT NULL CHECK (kind IN ('level','track')),
+  title_en TEXT NOT NULL, title_ar TEXT NOT NULL, tier INTEGER NOT NULL,
+  name TEXT NOT NULL, signer TEXT NOT NULL, code TEXT NOT NULL UNIQUE,
+  issued_by INTEGER REFERENCES users(id), issued_at TEXT NOT NULL, revoked_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_certificate_each ON certificates(user_id, kind, title_ar) WHERE revoked_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, text_en TEXT NOT NULL, text_ar TEXT NOT NULL, link TEXT,

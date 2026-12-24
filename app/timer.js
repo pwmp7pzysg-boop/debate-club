@@ -1,5 +1,5 @@
-// Debate timer (Stage theme). The whole screen takes the speaker's side colour:
-// blue = الموالاة (Proposition), orange = المعارضة (Opposition), navy = preparation.
+// Debate timer: the home page's cream and poster picture, lighter. The writing and the ring take the side's colour:
+// blue = الموالاة (Proposition), brick = المعارضة (Opposition), navy and gold = preparation.
 // Counts from timestamps so it stays exact when the tab sleeps; bells at 1:00 elapsed, 1:00 left and 0.
 import { state, t, L, html, icon, num, applyLocale } from './core.js';
 import { bell, audio } from './fx.js';
@@ -46,7 +46,7 @@ export function timerPage(el) {
   el.innerHTML = String(html`<div class="timer side-${order[0].side}" id="tm">
     <header class="tm-top">
       <a class="icon-btn" href="${state.me ? '#/' : '#/login'}" aria-label="${t('close')}">${icon('x')}</a>
-      <b class="tm-title">${t('timer.title')}</b>
+      <span class="wm" aria-hidden="true"></span><b class="tm-title">${t('timer.title')}</b>
       <div class="tm-tools">
         <button class="icon-btn" id="tmLang" aria-label="${t('lang.switch')}">${state.lang === 'ar' ? 'EN' : 'ع'}</button>
         <button class="icon-btn" id="tmMute" aria-label="${t('timer.sound')}">${icon('volume')}</button>

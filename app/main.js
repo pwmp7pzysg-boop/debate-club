@@ -80,8 +80,8 @@ async function render() {
   const page = await guard(async () => {
     switch (head) {
       case '': return P.homePage(main);
-      case 'profile': return P.profilePage(main);
-      case 'u': return P.profilePage(main, parts[1]);
+      case 'profile': return P.profilePage(main, undefined, parts[1]);
+      case 'u': return P.profilePage(main, parts[1], parts[2]);
       case 'sessions': return P.sessionsPage(main, parts[1]);
       case 'book': return bookPage(main, parts[1]);
       case 'tools': return P.toolsPage(main);
