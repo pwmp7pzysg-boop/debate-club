@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const data = mkdtempSync(join(tmpdir(), 'club-test-'));
-const PORT = 8700 + Math.floor(Math.random() * 200);
+const PORT = 9100 + Math.floor(Math.random() * 90);
 const base = `http://localhost:${PORT}`;
 const srv = spawn(process.execPath, [...withClock, join(here, '..', 'server', 'server.js')], { env: { ...process.env, PORT: String(PORT), CLUB_DATA: data }, stdio: ['ignore', 'pipe', 'pipe'] });
 let srvErr = ''; srv.stderr.on('data', d => { srvErr += d; });
@@ -197,12 +197,13 @@ try {
   await ali.patch('/me', { visibility: 'members' });
 
   section('Voting');
-  ok((await ali.post(`/admin/meetings/${mt.id}/polls/standard`)).status === 403, 'member cannot create polls');
-  const std = await noor.post(`/admin/meetings/${mt.id}/polls/standard`);
-  ok(std.status === 200 && std.body.ids.length === 5, 'standard polls created');
+  const NM = { best: ['Ali Ahmad', 'Sara Khaled'], quick: ['Guest One', 'Guest Two'], team: ['الموالاة', 'المعارضة'] };
+  ok((await ali.post(`/meetings/${mt.id}/votes`, NM)).status === 403, 'member cannot create polls');
+  const std = await noor.post(`/meetings/${mt.id}/votes`, NM);
+  ok(std.status === 200 && std.body.votes.length === 3, 'the session’s three votes created');
   const polls = (await noor.get(`/meetings/${mt.id}/polls`)).body;
-  const team = polls[0], best = polls[1];
-  ok(best.options.some(o => o.label === 'Ali Ahmad') && best.options.some(o => o.label === 'Sara Khaled'), 'speakers are options of best debater');
+  const team = polls.find(p => p.kind === 'team'), best = polls.find(p => p.kind === 'best');
+  ok(best.options.some(o => o.label === 'Ali Ahmad') && best.options.some(o => o.label === 'Sara Khaled'), 'the names are the options of best debater');
   ok((await ali.get(`/meetings/${mt.id}/polls`)).body.length === 0, 'draft polls hidden from members');
   ok((await ali.post(`/polls/${best.id}/vote`, { optionId: best.options[0].id })).status === 404, 'cannot vote in a draft');
   await noor.post(`/admin/polls/${best.id}/open`);
@@ -215,10 +216,13 @@ try {
   ok((await guest.post(`/polls/${best.id}/vote`, { optionId: sara_opt.id })).status === 200, 'guest votes (one per device)');
   ok((await guest.post(`/polls/${best.id}/vote`, { optionId: sara_opt.id })).body.error === 'already_voted', 'same device cannot vote twice');
   ok((await sara.get(`/polls/${best.id}`)).body.results === undefined, 'members do not see live results');
+  ok((await noor.get(`/polls/${best.id}`)).body.results === undefined, 'nor does a voting admin');
+  // The owner was assigned as this session's timekeeper above, and that is what lets them see it.
   const live = (await owner.get(`/polls/${best.id}`)).body.results;
-  ok(live && live.total === 3 && live.winners.length === 1 && live.winners[0] === ali_opt.id, 'any admin sees live results and the winner');
+  ok(live && live.total === 3 && live.winners.length === 1 && live.winners[0] === ali_opt.id, 'the timekeeper sees live results and the winner');
   await guest.post(`/polls/${team.id}/vote`, { optionId: team.options[0].id });
-  const pub = await noor.post(`/admin/polls/${best.id}/publish`);
+  ok((await noor.post(`/admin/polls/${best.id}/publish`)).status === 403, 'another admin can’t announce it');
+  const pub = await owner.post(`/admin/polls/${best.id}/publish`);
   ok(pub.status === 200 && pub.body.winners === 'Ali Ahmad', 'publish announces the winner');
   ok((await sara.get(`/polls/${best.id}`)).body.results?.winners.length === 1, 'members see published results');
   ok((await sara.post(`/polls/${best.id}/vote`, { optionId: ali_opt.id })).body.error === 'poll_closed', 'no votes after publishing');

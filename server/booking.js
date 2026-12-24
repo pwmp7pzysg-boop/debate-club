@@ -39,8 +39,15 @@ module.exports = ({ route, db, tx, need, needArea, bad, forbid, notFound, L, now
   // Anyone can book these two roles in one tap, so their powers wait until an admin has approved the person.
   const holds = (u, mid, key) => !!u && !!db.prepare(`SELECT 1 FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id
     WHERE b.meeting_id = ? AND b.user_id = ? AND mr.role_key = ? AND b.verified = 1 AND b.status IN ('confirmed','completed')`).get(mid, u.id, key);
-  // The vote counter opens and closes the votes and sees the count, on the day. Announcing results stays with the president or whoever stands in.
-  const canCountVotes = (u, mid) => { if (canRunVotes(u, mid)) return true; const m = u && db.prepare('SELECT * FROM meetings WHERE id = ?').get(mid); return !!m && isToday(m) && m.status === 'scheduled' && holds(u, mid, 'vote_counter'); };
+  // The count is secret until it is announced: only the member who booked timekeeper for that session sees it, from the day itself on.
+  // Nobody else does, admins and the club owner included. Announcing the result is therefore theirs too.
+  const timekeeperOf = mid => db.prepare(`SELECT b.user_id, u.name FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN users u ON u.id = b.user_id
+    WHERE b.meeting_id = ? AND mr.role_key = 'coordinator' AND b.status IN ('confirmed','completed') AND u.status = 'active'`).get(mid);
+  const canSeeVotes = (u, mid) => { const m = u && db.prepare('SELECT * FROM meetings WHERE id = ?').get(mid); return !!m && m.status !== 'archived' && m.date <= L.kuwaitToday() && timekeeperOf(mid)?.user_id === u.id; };
+  // Preparing the votes: voting admins, whoever stands in for the president, and the timekeeper.
+  const canSetVotes = (u, mid) => canRunVotes(u, mid) || canSeeVotes(u, mid);
+  // The vote counter opens and closes the votes on the day, without seeing the count.
+  const canCountVotes = (u, mid) => { if (canSetVotes(u, mid)) return true; const m = u && db.prepare('SELECT * FROM meetings WHERE id = ?').get(mid); return !!m && isToday(m) && m.status === 'scheduled' && holds(u, mid, 'vote_counter'); };
   const verdictOf = mid => db.prepare('SELECT v.winner, v.reason, v.decided_at, v.best_user_id, u.name AS best_name, u.avatar AS best_avatar, u.theme AS best_theme, d.name AS decided_by FROM verdicts v LEFT JOIN users u ON u.id = v.best_user_id JOIN users d ON d.id = v.decided_by WHERE v.meeting_id = ?').get(mid);
   const canDecide = (u, m) => m.status !== 'archived' && m.date <= L.kuwaitToday() && holds(u, m.id, 'chief_judge');
 
@@ -93,7 +100,7 @@ module.exports = ({ route, db, tx, need, needArea, bad, forbid, notFound, L, now
     if (out.my) out.my.verified = !!my.verified;
     out.can_decide = !v && b.published && !!viewer && canDecide(viewer, m); out.can_reopen_verdict = !!v && !!viewer && L.hasArea(viewer, 'meetings');
     out.can_count_votes = !!viewer && canCountVotes(viewer, m.id);
-    out.can_run = run; out.can_run_votes = !!viewer && canRunVotes(viewer, m.id); out.is_manager = !!viewer && managerOf(m.id)?.user_id === viewer.id;
+    out.can_run = run; out.can_run_votes = !!viewer && canSetVotes(viewer, m.id); out.can_see_votes = !!viewer && canSeeVotes(viewer, m.id); out.is_manager = !!viewer && managerOf(m.id)?.user_id === viewer.id;
     if (run && b.draw?.status === 'draft') out.draft = draftOut(b.draw, b.rows);
     return out;
   }
@@ -268,5 +275,5 @@ module.exports = ({ route, db, tx, need, needArea, bad, forbid, notFound, L, now
     if (c.key === 'debater' && !!teamOf(mr.role_key) !== pub) return pub ? 'teams_published' : 'teams_not_drawn';
     return places(rowsOf(mid), c, pub).taken.filter(r => r.id !== mr.id).length >= c.cap ? 'role_full' : null;
   }
-  return { board, meetingOut, canRunVotes, canCountVotes, assignRefusal };
+  return { board, meetingOut, canSetVotes, canCountVotes, canSeeVotes, timekeeperOf, assignRefusal };
 };

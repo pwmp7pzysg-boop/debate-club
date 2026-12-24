@@ -224,22 +224,20 @@ async function voting(el, [mid]) {
         ${['draft', 'open'].includes(p.status) ? html`<button class="icon-btn sm" data-delopt="${o.id}" aria-label="${t('delete')}">${icon('x')}</button>` : ''}</li>`;
     })}</ul>
     ${['draft', 'open'].includes(p.status) ? html`<form class="row add-opt" data-addopt="${p.id}"><select name="userId">${raw(String(opts).replace('>' + esc(t('adm.pick_member')) + '<', '>' + esc(t('vote.add_member')) + '<'))}</select><input name="label" placeholder="${t('vote.or_label')}" maxlength="80"><button class="btn ghost sm">${icon('plus')}</button></form>` : ''}
-    <p class="muted small">${t('vote.total', { n: num(p.results ? p.results.total : 0) })} · ${p.allow_guests ? t('vote.guests_ok') : t('vote.members_only')}${p.award_id ? ' · ' + t('vote.linked_award') : ''}</p>
+    <p class="muted small">${p.results ? t('vote.total', { n: num(p.results.total) }) + ' · ' : ''}${p.allow_guests ? t('vote.guests_ok') : t('vote.members_only')}${p.award_id ? ' · ' + t('vote.linked_award') : ''}</p>
     <div class="row">
       ${p.status === 'draft' || p.status === 'closed' ? html`<button class="btn primary sm" data-pa="open" data-id="${p.id}">${icon('play')}${t('vote.open')}</button>` : ''}
       ${p.status === 'open' ? html`<button class="btn ghost sm" data-pa="close" data-id="${p.id}">${icon('pause')}${t('vote.close')}</button><button class="btn ghost sm" data-copy="${location.origin}/#/poll/${p.id}">${icon('share')}${t('vote.copy_link')}</button>` : ''}
-      ${['open', 'closed'].includes(p.status) ? html`<button class="btn ghost sm" data-pa="publish" data-id="${p.id}">${icon('megaphone')}${t('vote.publish')}</button>` : ''}
-      ${['closed', 'published'].includes(p.status) && p.award_id && can('awards') ? html`<button class="btn ghost sm" data-pa="grant" data-id="${p.id}">${icon('award')}${t('vote.grant')}</button>` : ''}
+      ${p.results && ['open', 'closed'].includes(p.status) ? html`<button class="btn ghost sm" data-pa="publish" data-id="${p.id}">${icon('megaphone')}${t('vote.publish')}</button>` : ''}
+      ${p.status === 'published' && p.award_id && can('awards') ? html`<button class="btn ghost sm" data-pa="grant" data-id="${p.id}">${icon('award')}${t('vote.grant')}</button>` : ''}
       ${p.status === 'draft' || !(p.results && p.results.total) ? html`<button class="btn ghost sm danger" data-pa="delete" data-id="${p.id}">${t('delete')}</button>` : ''}
     </div></article>`;
   mount(el, html`<div class="row between"><label>${t('adm.meeting')} <select id="pickM">${list.map(m => html`<option value="${m.id}" ${String(m.id) === mid ? 'selected' : ''}>${tx(m, 'title')} · ${fmtDate(m.date)}</option>`)}</select></label>
-    <div class="row"><a class="btn primary" href="#/reveal/${mid}">${icon('trophy')}${t('vote.reveal')}</a><a class="btn ghost" href="#/vote/${mid}">${icon('eye')}${t('vote.member_view')}</a></div></div>
+    <div class="row"><a class="btn primary" href="#/voting/${mid}">${icon('calendar')}${t('vb.title')}</a><a class="btn ghost" href="#/vote/${mid}">${icon('eye')}${t('vote.member_view')}</a></div></div>
     <p class="muted">${t('vote.flow')}</p>
-    <div class="row">${polls.length ? '' : html`<button class="btn primary" id="stdPolls">${icon('sparkle')}${t('vote.standard')}</button>`}<button class="btn ghost" id="newPoll">${icon('plus')}${t('vote.new')}</button></div>
+    <div class="row"><button class="btn ghost" id="newPoll">${icon('plus')}${t('vote.new')}</button></div>
     <div class="polls">${polls.map(pollCard)}</div>`);
   $('#pickM', el).onchange = e => location.hash = '#/admin/voting/' + e.target.value;
-  const std = $('#stdPolls', el);
-  if (std) std.onclick = async () => { if (await act(std, () => api(`/admin/meetings/${mid}/polls/standard`, { method: 'POST' }), t('saved'))) reload(); };
   $('#newPoll', el).onclick = () => {
     const md = modal(html`<h2>${t('vote.new')}</h2><form class="stack">
       <label>${t('adm.title_ar')}<input name="title_ar" required maxlength="120"></label><label>${t('adm.title_en')}<input name="title_en" required maxlength="120" dir="ltr"></label>

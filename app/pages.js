@@ -87,6 +87,7 @@ export async function toolsPage(el) {
   const card = (href, ic, title, sub) => yours && yours[0] === href ? '' : toolCard([href, ic, title, sub]);
   mount(el, html`<header class="page-h"><h1>${t('nav.tools')}</h1></header>
     ${yours ? toolCard(yours, html`${t('tools.your_role', { role: tx(mine.my) })} · ${fmtDate(mine.date, { weekday: 'long', day: 'numeric', month: 'long' })}`) : ''}
+    ${can('voting') || [...coming, ...held].some(m => m.can_count_votes) ? toolCard(['#/voting', 'calendar', t('vb.title'), t('vb.card')], t('vb.lead')) : ''}
     <div class="tools">
       ${card('#/timer', 'timer', t('nav.timer'), t('tools.timer_d'))}
       ${card(next ? '#/vote/' + next.id : '#/sessions', 'vote', t('vote.title'), next ? t('tools.vote_d') : t('tools.vote_none'))}

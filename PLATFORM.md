@@ -42,8 +42,9 @@ Open <http://localhost:8000> in Safari. **The first account created becomes the 
 | Reached from those: club mountain, all awards, invite, voting | `#/mountain`, `#/awards`, `#/invite`, `#/vote/<session>` |
 | Notifications (the bell) | `#/notifications` |
 | Debate Timer (no sign-in needed) | `#/timer` |
+| Session voting: calendar, names, QR codes (organisers and that day's timekeeper) | `#/voting/<session>` |
 | Audience voting link (guests allowed) | `#/poll/<poll>` |
-| Winner reveal for the big screen (admins) | `#/reveal/<meeting>` |
+| Winner reveal for the big screen (that session's timekeeper) | `#/reveal/<meeting>` |
 | Admin Dashboard | `#/admin` |
 | Session Guide · Design system gallery | `/session.html` · `/design.html` |
 | ميدان الحجة (debate arena, open to everyone) | `/arena` |
@@ -58,9 +59,11 @@ Open <http://localhost:8000> in Safari. **The first account created becomes the 
 
 **Judges' decision.** Once the teams are announced and a Bookings admin has approved the chief judge's booking, the chief judge can announce the winning team, the best official speaker and the reasons on the session's page. It is final; a Sessions admin can reopen it, and both are in the audit log. It is a record: it changes no scores, votes or points.
 
-**Vote counter.** On the day, once approved, عداد الأصوات can open and close that session's votes and see the count. Announcing the results stays with a Voting admin or the acting session manager.
+**Vote counter.** On the day, once approved, عداد الأصوات can open and close that session's votes and show the codes, without seeing the count.
 
-**Standing in for the president.** On the day, the session manager can take this on for that session: they can create, open, close and announce its votes. It gives no other admin rights, and the club owner is told.
+**Secret count.** Only the member holding the timekeeper booking (منسق الوقت) for that session sees its votes, from the session day on, and only they can publish them. Nobody else gets the count from the server before that, admins and the club owner included. With no timekeeper booked, nobody can see or publish it.
+
+**Standing in for the president.** On the day, the session manager can take this on for that session: they can prepare, open and close its votes. It gives no other admin rights, and the club owner is told.
 
 **Design.** Colours, type and radii live in `project/tokens.json`; `python3 build.py` writes `tokens.css`. The look follows the club's poster (December 2026): cream pages, deep blue `#0a2e5d`, golden yellow `#f4b42b`, brick red `#b5491f`, Vazirmatn. On cream the main button is blue; on blue it is yellow. Yellow is never used for text on cream. The illustrations and lettering are in `app/art/`.
 
@@ -82,10 +85,12 @@ Values can be changed by the super admin.
 **Levels.** Explorer starts at 0 points, Speaker at 50, Thinker at 150, Influencer at 250, Master Debater at 500 and Legend at 1000. The super admin can edit them.
 
 **Voting.**
-1. Admin → Voting → *Create the standard polls*, which fills in the meeting's speakers.
-2. Open a poll and share its link. Members vote in the app; guests vote from the link, one vote per device.
-3. Close the poll and open **Winner reveal** on the projector: a drumroll, then the winner's name with a fanfare and confetti. Any admin can see the results.
-4. Publish the result to members, and optionally give the linked award.
+1. أدوات المناظرة → تصويت الجلسة: pick the session on the calendar and write who took part. Booked debaters are filled in already.
+2. Start voting. Three QR codes appear: best debater of the day, best debater in the rapid debates, best team. Show them on the hall screen; members and guests vote, one vote per device or account. Names can be added later, but not removed once voting has begun.
+3. Close each vote. The timekeeper publishes the result, or opens **Winner reveal** on the projector.
+4. A Voting admin can then give the linked award. Other polls can still be made in Admin → Voting.
+
+QR codes are drawn by `app/qr.js`, on the device. When the site is opened as `localhost`, they carry this computer's Wi-Fi address.
 
 **Roles.** The roles are the official ones only:
 - رئيس النادي, permanent (لولوه البلوشي), not bookable

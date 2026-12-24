@@ -964,12 +964,13 @@ function pollResults(pollId) {
   return { total, options: opts, winners: max > 0 ? opts.filter(o => o.votes === max).map(o => o.id) : [] };
 }
 function pollOut(p, viewer, device) {
-  const out = { id: p.id, meeting_id: p.meeting_id, title_en: p.title_en, title_ar: p.title_ar, status: p.status, allow_guests: !!p.allow_guests, award_id: p.award_id,
+  const out = { id: p.id, meeting_id: p.meeting_id, title_en: p.title_en, title_ar: p.title_ar, status: p.status, allow_guests: !!p.allow_guests, award_id: p.award_id, kind: p.kind,
     options: db.prepare('SELECT o.id, o.label, o.user_id, u.avatar FROM poll_options o LEFT JOIN users u ON u.id = o.user_id WHERE o.poll_id = ? ORDER BY o.sort, o.id').all(p.id) };
   const mine = viewer ? db.prepare('SELECT option_id FROM poll_votes WHERE poll_id = ? AND voter_user_id = ?').get(p.id, viewer.id) : null;
   const dev = !mine && device ? db.prepare('SELECT option_id FROM poll_votes WHERE poll_id = ? AND voter_device = ?').get(p.id, device) : null;
   out.my_vote = (mine || dev)?.option_id ?? null;
-  if (p.status === 'published' || (viewer && (L.isAdmin(viewer) || sessions.canCountVotes(viewer, p.meeting_id)))) out.results = pollResults(p.id);
+  // Nobody but the session's timekeeper sees a count before it is announced, admins included.
+  if (p.status === 'published' || (viewer && sessions.canSeeVotes(viewer, p.meeting_id))) out.results = pollResults(p.id);
   return out;
 }
 function deviceId(req) { const m = /(?:^|;\s*)vid=([a-f0-9]{32})/.exec(req.headers.cookie || ''); return m ? m[1] : null; }
@@ -982,7 +983,7 @@ function newDevice({ req, res }) {
 route('GET', '/api/meetings/:id/polls', (ctx) => {
   const v = need(ctx);
   const mid = int(ctx.params.id, 'id');
-  const where = L.isAdmin(v) || sessions.canCountVotes(v, mid) ? '' : "AND status <> 'draft'";
+  const where = L.hasArea(v, 'voting') || sessions.canCountVotes(v, mid) ? '' : "AND status <> 'draft'";
   return db.prepare(`SELECT * FROM polls WHERE meeting_id = ? ${where} ORDER BY sort, id`).all(mid).map(p => pollOut(p, v, deviceId(ctx.req)));
 });
 // Open to guests when the poll allows it, so the audience can vote from a shared link.
@@ -1045,27 +1046,58 @@ function addOption(pollId, o, sort) {
   if (db.prepare('SELECT 1 FROM poll_options WHERE poll_id = ? AND (label = ? AND user_id IS ? OR user_id = ?)').get(pollId, label, userId, userId)) bad('duplicate_option');
   return Number(db.prepare('INSERT INTO poll_options (poll_id, label, user_id, sort) VALUES (?, ?, ?, ?)').run(pollId, label, userId, sort ?? 99).lastInsertRowid);
 }
-// The session's standard polls, with the meeting's speakers as options where they apply.
-route('POST', '/api/admin/meetings/:id/polls/standard', (ctx) => {
-  const a = need(ctx);
+// The three votes of a session: choose the session, write who took part, and each vote gets its own code to scan.
+const VOTES = [['best', 'Best debater of the day', 'أفضل متناظر/ة اليوم', 'best_speaker'], ['quick', 'Best rapid debater', 'أفضل متناظر/ة في المناظرات السريعة', 'best_impromptu'], ['team', 'Best team', 'أفضل فريق', null]];
+function votesOf(ctx) {
+  const u = need(ctx), m = db.prepare('SELECT * FROM meetings WHERE id = ?').get(int(ctx.params.id, 'id'));
+  if (!m) notFound();
+  if (!sessions.canCountVotes(u, m.id)) forbid();
+  return { u, m };
+}
+function votesOut(u, m) {
+  const polls = db.prepare('SELECT * FROM polls WHERE meeting_id = ? AND kind IS NOT NULL').all(m.id);
+  return { meeting: { id: m.id, title_en: m.title_en, title_ar: m.title_ar, date: m.date }, can_set: sessions.canSetVotes(u, m.id), can_see: sessions.canSeeVotes(u, m.id), timekeeper: sessions.timekeeperOf(m.id)?.name || null,
+    booked: db.prepare(`SELECT u.name FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN role_types rt ON rt.key = mr.role_key JOIN users u ON u.id = b.user_id
+      WHERE b.meeting_id = ? AND b.status IN ('confirmed','completed') AND rt.kind = 'speaker' ORDER BY rt.sort`).all(m.id).map(x => x.name),
+    votes: VOTES.map(([kind, title_en, title_ar]) => { const p = polls.find(x => x.kind === kind); return { kind, title_en, title_ar, poll: p ? Object.assign(pollOut(p, u, null), { started: !!db.prepare('SELECT 1 FROM poll_votes WHERE poll_id = ?').get(p.id) }) : null }; }) };
+}
+route('GET', '/api/meetings/:id/votes', (ctx) => { const { u, m } = votesOf(ctx); return votesOut(u, m); });
+route('POST', '/api/meetings/:id/votes', (ctx) => {
   return tx(() => {
-    if (!sessions.canRunVotes(a, int(ctx.params.id, 'id'))) forbid();
-    const m = db.prepare('SELECT id FROM meetings WHERE id = ?').get(int(ctx.params.id, 'id'));
-    if (!m) notFound();
-    if (db.prepare('SELECT 1 FROM polls WHERE meeting_id = ?').get(m.id)) bad('polls_exist');
-    const speakers = db.prepare(`SELECT u.id AS userId FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN role_types rt ON rt.key = mr.role_key
-      JOIN users u ON u.id = b.user_id WHERE b.meeting_id = ? AND b.status IN ('confirmed','completed') AND rt.kind = 'speaker' ORDER BY rt.sort`).all(m.id);
-    const aw = k => db.prepare('SELECT id FROM awards WHERE key = ?').get(k)?.id ?? null;
-    const P = [
-      ['Most persuasive team', 'الفريق الأكثر إقناعاً', [{ label: 'الموالاة · Proposition' }, { label: 'المعارضة · Opposition' }], null],
-      ['Best debater (audience)', 'أفضل متناظر (الجمهور)', speakers, aw('best_speaker')],
-      ['Best argument', 'أفضل حجة', speakers, null],
-      ['Best rebuttal', 'أفضل تفنيد', speakers, aw('best_rebuttal')],
-      ['Best lightning debater', 'أفضل متناظر سريع', [], aw('best_impromptu')],
-    ];
-    const ids = P.map(([en, ar, options, award_id]) => createPoll(m.id, { title_en: en, title_ar: ar, allow_guests: true, award_id, options }));
-    L.audit(db, a.id, 'poll.create_standard', `meeting:${m.id}`, { polls: ids });
-    return { ids };
+    const { u, m } = votesOf(ctx);
+    if (!sessions.canSetVotes(u, m.id)) forbid();
+    if (m.status === 'archived') bad('meeting_closed');
+    const changed = [];
+    VOTES.forEach(([kind, title_en, title_ar, award], i) => {
+      if (ctx.body[kind] === undefined) return;
+      if (!Array.isArray(ctx.body[kind]) || ctx.body[kind].length > 40) bad('invalid_names');
+      const names = [...new Set(ctx.body[kind].map(n => str(n, 80, 'label', { required: true }).replace(/\s+/g, ' ')))];
+      let p = db.prepare('SELECT * FROM polls WHERE meeting_id = ? AND kind = ?').get(m.id, kind);
+      const have = p ? db.prepare('SELECT id, label FROM poll_options WHERE poll_id = ?').all(p.id) : [];
+      const add = names.filter(n => !have.some(o => o.label === n)), drop = have.filter(o => !names.includes(o.label));
+      if (add.length || drop.length) {
+        if (p && !['draft', 'open'].includes(p.status)) bad('poll_closed');
+        // Once somebody has voted, names can be added but not taken away.
+        if (drop.length && db.prepare('SELECT 1 FROM poll_votes WHERE poll_id = ?').get(p.id)) bad('names_locked');
+        if (!p) {
+          const id = createPoll(m.id, { title_en, title_ar, allow_guests: true, award_id: award ? db.prepare('SELECT id FROM awards WHERE key = ?').get(award)?.id ?? null : null, options: [] });
+          db.prepare('UPDATE polls SET kind = ?, sort = ? WHERE id = ?').run(kind, i - 10, id);
+          p = db.prepare('SELECT * FROM polls WHERE id = ?').get(id);
+        }
+        for (const o of drop) db.prepare('DELETE FROM poll_options WHERE id = ?').run(o.id);
+        for (const label of add) {
+          // A name that belongs to exactly one member is linked to their profile.
+          const who = kind === 'team' ? [] : db.prepare("SELECT id FROM users WHERE name = ? AND status = 'active'").all(label);
+          addOption(p.id, who.length === 1 ? { userId: who[0].id } : { label }, names.indexOf(label));
+        }
+        changed.push(kind);
+      }
+      if (!p) return;
+      if (names.length < 2 && p.status === 'open') bad('need_two_options');
+      if (ctx.body.open && p.status === 'draft' && names.length >= 2) { db.prepare("UPDATE polls SET status = 'open', opened_at = ? WHERE id = ?").run(now(), p.id); changed.push(kind + ':open'); }
+    });
+    if (changed.length) L.audit(db, u.id, 'poll.session_votes', `meeting:${m.id}`, { changed });
+    return votesOut(u, m);
   })();
 });
 route('POST', '/api/admin/polls/:id/options', (ctx) => {
@@ -1081,7 +1113,7 @@ route('DELETE', '/api/admin/poll-options/:id', (ctx) => {
   const a = needArea(ctx, 'voting');
   const o = db.prepare('SELECT o.*, p.status FROM poll_options o JOIN polls p ON p.id = o.poll_id WHERE o.id = ?').get(int(ctx.params.id, 'id'));
   if (!o) notFound();
-  if (db.prepare('SELECT 1 FROM poll_votes WHERE option_id = ?').get(o.id)) bad('option_has_votes');
+  if (db.prepare('SELECT 1 FROM poll_votes WHERE poll_id = ?').get(o.poll_id)) bad('names_locked'); // about the poll, not this name: that would give the count away
   db.prepare('DELETE FROM poll_options WHERE id = ?').run(o.id);
   L.audit(db, a.id, 'poll.option_remove', `poll:${o.poll_id}`, { option: o.id });
   return { ok: true };
@@ -1090,9 +1122,9 @@ route('POST', '/api/admin/polls/:id/:action', (ctx) => {
   const a = need(ctx);
   return tx(() => {
     const p = db.prepare('SELECT * FROM polls WHERE id = ?').get(int(ctx.params.id, 'id')), action = ctx.params.action;
-    // A session manager standing in for the president runs the votes of that session, but doesn't give awards or delete polls.
-    // The vote counter opens and closes them only; announcing is not theirs.
-    if (!L.hasArea(a, 'voting') && !(p && ((['open', 'close', 'publish'].includes(action) && sessions.canRunVotes(a, p.meeting_id)) || (['open', 'close'].includes(action) && sessions.canCountVotes(a, p.meeting_id))))) forbid();
+    // Opening and closing: voting admins, the acting session manager, the timekeeper and the vote counter. Announcing: whoever may see the count.
+    // An award is given only once the result is announced, or it would reveal the winner.
+    if (action === 'publish' ? !(p && sessions.canSeeVotes(a, p.meeting_id)) : !L.hasArea(a, 'voting') && !(p && ['open', 'close'].includes(action) && sessions.canCountVotes(a, p.meeting_id))) forbid();
     if (!p) notFound();
     const set = (s, col) => db.prepare(`UPDATE polls SET status = ?${col ? `, ${col} = ?` : ''} WHERE id = ?`).run(...(col ? [s, now(), p.id] : [s, p.id]));
     let extra = {};
@@ -1110,7 +1142,7 @@ route('POST', '/api/admin/polls/:id/:action', (ctx) => {
       if (names) L.activity(db, 'poll_winner', null, p.meeting_id, { title_en: p.title_en, title_ar: p.title_ar, winner: names });
       extra = { winners: names, meeting: m };
     } else if (action === 'grant') {
-      if (!['closed', 'published'].includes(p.status)) bad('invalid_state');
+      if (p.status !== 'published') bad('invalid_state');
       if (!p.award_id) bad('no_award_linked');
       const r = pollResults(p.id);
       const granted = [];

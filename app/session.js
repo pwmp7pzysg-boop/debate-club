@@ -75,7 +75,7 @@ export function roleTool(m) {
   const k = m.my && m.my.card;
   if (k === 'moderator') return ['#/book/' + m.id, 'flag', t('run.title'), t('tools.run_d')];
   if (k === 'coordinator') return ['#/timer', 'timer', t('nav.timer'), t('tools.timer_you')];
-  if (k === 'vote_counter') return ['#/vote/' + m.id, 'vote', t('vote.title'), m.can_count_votes ? t('tools.vote_you') : t('tools.vote_wait')];
+  if (k === 'vote_counter') return [(m.can_count_votes ? '#/voting/' : '#/vote/') + m.id, 'vote', t('vote.title'), m.can_count_votes ? t('tools.vote_you') : t('tools.vote_wait')];
   if (k === 'lightning_leader') return ['/arena/#/new?format=quick', 'zap', t('tools.quick'), t('tools.quick_you')];
   if (k === 'chief_judge' || k === 'judge') return ['/arena/#/join', 'gavel', t('tools.judge_form'), k === 'chief_judge' ? t('tools.chief_you') : t('tools.judge_you')];
   return null;
@@ -114,7 +114,7 @@ function runPanel(m) {
     <div class="run-step"><h3>${t('run.booking')}</h3><div class="row"><span>${m.booking_open ? t('run.is_open') : t('run.is_closed')}</span><button class="btn ghost sm" data-run="${m.booking_open ? 'close' : 'open'}">${m.booking_open ? t('adm.close_booking') : t('adm.open_booking')}</button></div></div>
     ${m.is_manager || (m.acting && state.me.role === 'super_admin') ? html`<div class="run-step"><h3>${t('run.acting')}</h3><p class="muted">${t('run.acting_hint')}</p><div class="row">
       ${m.acting ? html`<button class="btn ghost" data-run="acting_off">${t('run.acting_off')}</button>` : html`<button class="btn ghost" data-run="acting_on" ${m.today ? '' : 'disabled'}>${icon('crown')}${t('run.acting_on')}</button>`}
-      ${m.can_run_votes ? html`<a class="btn primary" href="#/vote/${m.id}">${icon('vote')}${t('run.votes')}</a>` : ''}</div></div>` : ''}</section>`;
+      ${m.can_run_votes ? html`<a class="btn primary" href="#/voting/${m.id}">${icon('vote')}${t('run.votes')}</a>` : ''}</div></div>` : ''}</section>`;
 }
 
 const DO = {
@@ -161,6 +161,7 @@ export function sessionWidget(el, { id = null, mode = id ? 'one' : 'list', extra
           <div class="next-foot">${canBook ? html`<button class="btn primary big" data-show aria-expanded="${showRoles}">${t('home.book')}</button>` : m.my ? html`<a class="btn primary big" href="#/book/${m.id}">${t('s.open')}</a>` : html`<a class="btn ghost" href="#/book/${m.id}">${t('s.open')}</a>`}
             <p>${m.my ? html`${icon('check')} ${t('s.mine')}: ${tx(m.my)}` : !m.booking_open ? t('book.closed') : n ? html`<b>${num(n)}</b> ${t('home.roles_free')}` : t('s.all_full')}</p></div></section>
         ${showRoles && canBook ? html`<section class="card sess rlist-wrap"><div class="sess-b">${roleList(m, true)}</div></section>` : ''}
+        ${(x => x ? toolCard(['#/voting/' + x.id, 'vote', t('vb.title'), t('vb.card')], x.date === m.date ? tx(x, 'title') : `${tx(x, 'title')} · ${shortDay(x.date)}`) : '')(list.find(x => x.can_count_votes))}
         <section class="card"><h2>${t('home.my_booking')}</h2>${bookings().length ? bookings().map(x => myBooking(x)) : html`<p class="muted">${t('home.no_booking')}</p>`}</section>`);
       return;
     }
@@ -169,6 +170,7 @@ export function sessionWidget(el, { id = null, mode = id ? 'one' : 'list', extra
       el.innerHTML = String(html`<section class="card sess"><header class="sess-h">${dateBox(m)}<div><h1>${tx(m, 'title')}</h1><p>${when(m)}</p></div>${m.upcoming ? html`<span class="sess-left"><b>${num(left(m))}</b>${t('s.places_left')}</span>` : html`<span class="pill">${t('st.held')}</span>`}</header>
           <div class="sess-b">${topic(m)}${m.details ? html`<p class="pre muted">${m.details}</p>` : ''}${m.my ? myBooking(m, { title: false }) : ''}</div></section>
         ${tool && m.my.card !== 'moderator' ? toolCard(tool, t('tools.your_role', { role: tx(m.my) })) : ''}
+        ${m.can_count_votes ? toolCard(['#/voting/' + m.id, 'vote', t('vb.title'), t('vb.card')]) : ''}
         ${verdictBlock(m)}
         ${m.can_run && m.upcoming ? runPanel(m) : ''}
         ${m.teams.status === 'published' ? html`<section class="card"><div class="h-row"><h2>${t('run.teams')}</h2><a class="btn ghost sm" href="#/teams/${m.id}">${t('run.reveal')}</a></div>${teamCards(m)}</section>` : ''}

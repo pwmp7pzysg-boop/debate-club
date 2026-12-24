@@ -4,28 +4,31 @@
 import { state, t, L, html, icon, num, applyLocale } from './core.js';
 import { bell, audio } from './fx.js';
 
-const KEY = 'timer.v2';
+const KEY = 'timer.v3', OLD = 'timer.v2';
 // Official running order (from the session guide): preparation, six constructive speeches, then replies (Opposition first).
 const DEFAULT = [
-  { id: 'prep', side: 'prep', en: 'Preparation', ar: 'التشاور', min: 5 },
+  { id: 'prep', side: 'prep', en: 'Preparation', ar: 'التشاور', min: 10 },
   { id: 'p1', side: 'prop', en: 'Proposition 1', ar: 'الموالاة الأول', min: 3 },
   { id: 'o1', side: 'opp', en: 'Opposition 1', ar: 'المعارضة الأول', min: 3 },
   { id: 'p2', side: 'prop', en: 'Proposition 2', ar: 'الموالاة الثاني', min: 3 },
   { id: 'o2', side: 'opp', en: 'Opposition 2', ar: 'المعارضة الثاني', min: 3 },
   { id: 'p3', side: 'prop', en: 'Proposition 3', ar: 'الموالاة الثالث', min: 3 },
   { id: 'o3', side: 'opp', en: 'Opposition 3', ar: 'المعارضة الثالث', min: 3 },
-  { id: 'or', side: 'opp', en: 'Opposition reply', ar: 'رد المعارضة', min: 4 },
-  { id: 'pr', side: 'prop', en: 'Proposition reply', ar: 'رد الموالاة', min: 4 },
+  { id: 'or', side: 'opp', en: 'Opposition reply', ar: 'رد المعارضة', min: 1.5 },
+  { id: 'pr', side: 'prop', en: 'Proposition reply', ar: 'رد الموالاة', min: 1.5 },
 ];
 const SIDE = { prep: ['Preparation', 'التشاور'], prop: ['Proposition', 'الموالاة'], opp: ['Opposition', 'المعارضة'] };
 
 function loadOrder() {
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+    let saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+    // Durations somebody set before the club changed preparation and replies: keep their speeches, take the new times for those three.
+    if (!saved) { const old = JSON.parse(localStorage.getItem(OLD) || 'null'); if (Array.isArray(old)) saved = old.map((v, i) => ['prep', 'or', 'pr'].includes(DEFAULT[i]?.id) ? DEFAULT[i].min : v); }
     if (Array.isArray(saved) && saved.length === DEFAULT.length) return DEFAULT.map((s, i) => ({ ...s, min: Math.max(0.5, Math.min(30, Number(saved[i]) || s.min)) }));
   } catch {}
   return DEFAULT.map(s => ({ ...s }));
 }
+const clockMin = m => `${Math.floor(m)}:${String(Math.round(m % 1 * 60)).padStart(2, '0')}`;
 const fmt = ms => {
   const neg = ms < 0, s = Math.ceil(Math.abs(ms) / 1000);
   return (neg ? '+' : '') + String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
@@ -77,7 +80,7 @@ export function timerPage(el) {
   const root = $('#tm');
 
   function paintList() {
-    $('#tmList').innerHTML = order.map((s, k) => `<li><button class="${k === i ? 'on' : ''} ${k < i ? 'done' : ''}" data-i="${k}"><i class="dot ${s.side}"></i><span>${L(s.en, s.ar)}</span><small>${num(s.min)} ${t('timer.min')}</small></button></li>`).join('');
+    $('#tmList').innerHTML = order.map((s, k) => `<li><button class="${k === i ? 'on' : ''} ${k < i ? 'done' : ''}" data-i="${k}"><i class="dot ${s.side}"></i><span>${L(s.en, s.ar)}</span><small dir="ltr">${clockMin(s.min)}</small></button></li>`).join('');
   }
   function paintStatic() {
     const s = order[i];
@@ -150,7 +153,7 @@ export function timerPage(el) {
     document.body.appendChild(box);
     const close = () => box.remove();
     box.onclick = e => { if (e.target === box) close(); };
-    box.querySelector('[data-def]').onclick = () => { localStorage.removeItem(KEY); close(); rebuild(); };
+    box.querySelector('[data-def]').onclick = () => { localStorage.removeItem(KEY); localStorage.removeItem(OLD); close(); rebuild(); };
     box.querySelector('form').onsubmit = e => {
       e.preventDefault();
       const vals = order.map((s, k) => Math.max(0.5, Math.min(30, Number(e.target['d' + k].value) || s.min)));

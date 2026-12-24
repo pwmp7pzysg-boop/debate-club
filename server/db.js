@@ -299,6 +299,9 @@ function open(file) {
   // verified: an admin has checked who took this place. Booking is instant; opening private files still waits for this.
   if (!has('bookings', 'verified')) db.exec("ALTER TABLE bookings ADD COLUMN verified INTEGER NOT NULL DEFAULT 0; UPDATE bookings SET verified = 1 WHERE status IN ('confirmed','completed')");
   if (!has('meetings', 'acting_booking_id')) db.exec('ALTER TABLE meetings ADD COLUMN acting_booking_id INTEGER');
+  // kind: the three votes every session has (best debater, best rapid debater, best team). Other polls have none.
+  if (!has('polls', 'kind')) db.exec('ALTER TABLE polls ADD COLUMN kind TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS one_poll_per_kind ON polls(meeting_id, kind) WHERE kind IS NOT NULL');
   seed(db);
   transaction(db, () => { newRoles(db); chiefRole(db); })();
   return db;

@@ -11,7 +11,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 const here = dirname(fileURLToPath(import.meta.url)), SITE = join(here, '..');
 const data = mkdtempSync(join(tmpdir(), 'club-storage-')), copy = mkdtempSync(join(tmpdir(), 'club-backup-'));
-const PORT = 8700 + Math.floor(Math.random() * 200), base = `http://localhost:${PORT}`;
+const PORT = 9200 + Math.floor(Math.random() * 90), base = `http://localhost:${PORT}`;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let srv, err = '';
 async function start(dir = data) {
