@@ -168,6 +168,12 @@ try {
   ok((await P.x1.post(`/admin/polls/${ids[1]}/close`)).status === 200 && (await P.x1.post(`/admin/polls/${ids[1]}/publish`)).status === 403, 'they close them, but don’t announce the result');
 
   console.log('\n6d. Secret count: the timekeeper only');
+  { const Q = await newMeeting(0), g = `/meetings/${Q}/votes`, st = b => b.votes.map(v => v.kind + ':' + (v.poll ? v.poll.status : '-')).join(), two = ['سارة', 'نورة'];
+    let r = await owner.post(g, { best: two, team: ['الموالاة', 'المعارضة'] }); ok(r.status === 200 && st(r.body) === 'best:draft,quick:-,team:draft', 'names can be saved before any code opens', st(r.body));
+    r = await owner.post(g, { open: 'quick', quick: two }); ok(st(r.body) === 'best:draft,quick:open,team:draft', 'a part that ends opens only its own code', st(r.body));
+    ok((await owner.post(g, { open: 'best', best: ['سارة'] })).body.error === 'need_two_options', 'a part needs two names before its code opens');
+    r = await owner.post(g, { open: 'best', best: two }); r = await owner.post(g, { open: 'team', team: ['الموالاة', 'المعارضة'] }); const v = r.body.votes;
+    ok(st(r.body) === 'best:open,quick:open,team:open' && new Set(v.map(x => x.poll.id)).size === 3 && new Set(v.map(x => x.title_ar)).size === 3, 'three parts, three codes, three titles', st(r.body)); }
   { const V1 = await newMeeting(0), V2 = await newMeeting(0), F = await newMeeting(4), g = `/meetings/${V1}/votes`, OPEN = { ...NM, open: true };
     await book(P.d2, V1, 'coordinator'); await book(P.d3, V2, 'coordinator'); await book(P.d2, F, 'coordinator');
     ok((await P.d1.get(g)).status === 403 && (await anon.get(g)).status === 401 && (await P.d3.post(g, OPEN)).status === 403, 'members, visitors and another session’s timekeeper can’t open the page');

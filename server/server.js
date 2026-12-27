@@ -1092,7 +1092,7 @@ function addOption(pollId, o, sort) {
   if (db.prepare('SELECT 1 FROM poll_options WHERE poll_id = ? AND (label = ? AND user_id IS ? OR user_id = ?)').get(pollId, label, userId, userId)) bad('duplicate_option');
   return Number(db.prepare('INSERT INTO poll_options (poll_id, label, user_id, sort) VALUES (?, ?, ?, ?)').run(pollId, label, userId, sort ?? 99).lastInsertRowid);
 }
-// The three votes of a session: choose the session, write who took part, and each vote gets its own code to scan.
+// The three votes of a session: each part of the session has its own names and its own code, opened when that part ends (open: 'best' | 'quick' | 'team').
 const VOTES = [['best', 'Best debater of the day', 'أفضل متناظر/ة اليوم', 'best_speaker'], ['quick', 'Best rapid debater', 'أفضل متناظر/ة في المناظرات السريعة', 'best_impromptu'], ['team', 'Best team', 'أفضل فريق', null]];
 function votesOf(ctx) {
   const u = need(ctx), m = db.prepare('SELECT * FROM meetings WHERE id = ?').get(int(ctx.params.id, 'id'));
@@ -1139,8 +1139,8 @@ route('POST', '/api/meetings/:id/votes', (ctx) => {
         changed.push(kind);
       }
       if (!p) return;
-      if (names.length < 2 && p.status === 'open') bad('need_two_options');
-      if (ctx.body.open && p.status === 'draft' && names.length >= 2) { db.prepare("UPDATE polls SET status = 'open', opened_at = ? WHERE id = ?").run(now(), p.id); changed.push(kind + ':open'); }
+      if (names.length < 2 && (p.status === 'open' || ctx.body.open === kind)) bad('need_two_options');
+      if ((ctx.body.open === true || ctx.body.open === kind) && p.status === 'draft' && names.length >= 2) { db.prepare("UPDATE polls SET status = 'open', opened_at = ? WHERE id = ?").run(now(), p.id); changed.push(kind + ':open'); }
     });
     if (changed.length) L.audit(db, u.id, 'poll.session_votes', `meeting:${m.id}`, { changed });
     return votesOut(u, m);
