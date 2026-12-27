@@ -303,7 +303,7 @@ module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFo
     const judge = str(b.judge, 60, 'judge', { required: true });
     // One ballot per browser: the cookie set here is checked as well as the ID in the request, which can be made up.
     const dev = deviceId(ctx.req) || newDevice(ctx);
-    const seen = db.prepare('SELECT device, judge FROM arena_ballots WHERE room_id = ?').all(r.id);
+    const seen = db.prepare('SELECT device, judge FROM arena_ballots WHERE room_id = ? ORDER BY id').all(r.id);
     if (seen.some(x => x.device.split(' ').some(d => d === dev || d === claimed))) bad('already_voted');
     if (seen.some(x => x.judge.toLowerCase() === judge.toLowerCase())) bad('duplicate_judge');
     if (seen.length >= 50) bad('too_many');
@@ -442,7 +442,7 @@ module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFo
   route('POST', '/api/arena/tournaments/:id/teams', (ctx) => {
     const { t } = getT(ctx);
     const name = str(ctx.body.name, 60, 'name', { required: true });
-    if (db.prepare('SELECT 1 FROM t_teams WHERE tournament_id = ? AND name = ? COLLATE NOCASE').get(t.id, name)) bad('duplicate_team');
+    if (db.prepare('SELECT 1 FROM t_teams WHERE tournament_id = ? AND lower(name) = lower(?)').get(t.id, name)) bad('duplicate_team');
     if (db.prepare('SELECT COUNT(*) AS n FROM t_teams WHERE tournament_id = ?').get(t.id).n >= 64) bad('too_many');
     db.prepare('INSERT INTO t_teams (tournament_id, name, members) VALUES (?, ?, ?)').run(t.id, name, str(ctx.body.members, 200, 'members'));
     return { ok: true };
@@ -456,7 +456,7 @@ module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFo
   route('POST', '/api/arena/tournaments/:id/judges', (ctx) => {
     const { t } = getT(ctx);
     const name = str(ctx.body.name, 60, 'name', { required: true });
-    const all = db.prepare('SELECT name FROM t_judges WHERE tournament_id = ?').all(t.id);
+    const all = db.prepare('SELECT name FROM t_judges WHERE tournament_id = ? ORDER BY id').all(t.id);
     if (all.some(j => j.name.toLowerCase() === name.toLowerCase())) bad('duplicate_judge');
     if (all.length >= 64) bad('too_many');
     db.prepare('INSERT INTO t_judges (tournament_id, name) VALUES (?, ?)').run(t.id, name);
@@ -518,7 +518,7 @@ module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFo
     const last = db.prepare('SELECT * FROM t_rounds WHERE tournament_id = ? ORDER BY number DESC LIMIT 1').get(t.id);
     if (!last || last.id !== int(ctx.params.rid, 'rid')) bad('only_last_round');
     return tx(() => {
-      L.audit(db, u.id, 'tournament.round_delete', `tournament:${t.id}`, { number: last.number, motion: last.motion, matches: keep(db.prepare('SELECT * FROM t_matches WHERE round_id = ?').all(last.id)) });
+      L.audit(db, u.id, 'tournament.round_delete', `tournament:${t.id}`, { number: last.number, motion: last.motion, matches: keep(db.prepare('SELECT * FROM t_matches WHERE round_id = ? ORDER BY id').all(last.id)) });
       db.prepare('DELETE FROM t_rounds WHERE id = ?').run(last.id);
       return { ok: true };
     })();

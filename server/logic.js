@@ -99,7 +99,7 @@ function recalc(db, userId) {
     }
   }
   const c = counts(db, userId);
-  const autos = db.prepare('SELECT * FROM awards WHERE auto_type IS NOT NULL AND active = 1').all();
+  const autos = db.prepare('SELECT * FROM awards WHERE auto_type IS NOT NULL AND active = 1 ORDER BY id').all();
   for (const a of autos) {
     const n = a.auto_n || 1;
     const ok = a.auto_type === 'speaker_roles' ? c.speaker >= n

@@ -271,7 +271,7 @@ module.exports = function storage({ route, db, cloud, tx, need, needSuper, bad, 
     // The same file again after an interruption: carry on with it instead of starting a second copy.
     const old = fingerprint && db.prepare("SELECT * FROM storage_files WHERE uploader_id = ? AND folder = ? AND name = ? AND size = ? AND fingerprint = ? AND status = 'uploading'").get(u.id, folder, name, size, fingerprint);
     if (old) { if (cloud.on) fresh(old); return progress(old); }
-    const mine = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS total, COALESCE(SUM(status = 'uploading'), 0) AS open FROM storage_files WHERE uploader_id = ? AND status IN ('uploading','ready','deleted')").get(u.id);
+    const mine = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS total, COALESCE(SUM(CASE WHEN status = 'uploading' THEN 1 ELSE 0 END), 0) AS open FROM storage_files WHERE uploader_id = ? AND status IN ('uploading','ready','deleted')").get(u.id);
     if (mine.open >= 5) bad('too_many_uploads');
     if (!L.isAdmin(u) && (mine.total + size > MEMBER_QUOTA || mine.n >= 300)) bad('storage_quota');
     room(size);

@@ -1,11 +1,13 @@
-// Two copies of the server sharing one database, as on Vercel, started through the Vercel entry (api/index.js).
+// Two copies of the server sharing one Postgres, as on Vercel, started through the Vercel entry (api/index.js).
+//   PGTEST=postgres://postgres@127.0.0.1:54329/postgres node tests/cloud.mjs
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { DatabaseSync } from 'node:sqlite';
+import { createRequire } from 'node:module';
+import { database } from './on-postgres.mjs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-const here = dirname(fileURLToPath(import.meta.url)), SITE = join(here, '..'), dir = mkdtempSync(join(tmpdir(), 'club-cloud-')), file = join(dir, 'club.db'), kids = [];
+const here = dirname(fileURLToPath(import.meta.url)), SITE = join(here, '..'), dir = mkdtempSync(join(tmpdir(), 'club-cloud-')), kids = [];
 let pass = 0, fail = 0; const ok = (c, m, x) => { c ? pass++ : fail++; console.log(`  ${c ? '✓' : '✗'} ${m}${c || x === undefined ? '' : '  → ' + JSON.stringify(x)}`); };
 const line = k => new Promise(r => k.stdout.once('data', b => r(String(b).trim())));
 const run = (args, env) => { const k = spawn(process.execPath, args, { cwd: SITE, env: { PATH: process.env.PATH, ...env }, stdio: ['ignore', 'pipe', 'inherit'] }); kids.push(k); return line(k); };
@@ -16,9 +18,9 @@ const jar = {}; const call = async (base, who, method, p, body, raw) => {
   const b = Buffer.from(await r.arrayBuffer()); let j = null; try { j = JSON.parse(b); } catch {} return { status: r.status, body: j, buf: b };
 };
 try {
-  const env = { TURSO_DATABASE_URL: 'http://127.0.0.1:' + await run([join(here, 'fake-turso.mjs'), 'serve', file]), TURSO_AUTH_TOKEN: 'fake', SETUP_CODE: 'test-setup-code-1234' };
+  const dbUrl = await database(dir), env = { SUPABASE_DB_URL: dbUrl, SETUP_CODE: 'test-setup-code-1234' };
   for (const [e, n] of [[{ ...env, SETUP_CODE: '' }, 'setup code'], [{ SETUP_CODE: 'x' }, 'database']]) ok((await call(await copy(9, e), 'x', 'GET', '/api/setup')).status === 503, `without its ${n} the site stays closed`);
-  const A = await copy(1, env), t0 = Date.now(), B = await copy(2, env); console.log(`    second copy ready in ${Date.now() - t0} ms`);
+  const [A, B] = await Promise.all([copy(1, env), copy(2, env)]), t0 = Date.now(); ok(A !== B, 'two copies can start together on an empty database'); await copy(3, env); console.log(`    later copy ready in ${Date.now() - t0} ms`);
   const own = { name: 'Owner', email: 'o@club.test', password: 'owner-pass-123' };
   ok((await call(A, 'own', 'POST', '/api/setup', own)).status === 400, 'the owner account needs the setup code');
   ok((await call(A, 'own', 'POST', '/api/setup', { ...own, setupCode: env.SETUP_CODE, code: env.SETUP_CODE })).status === 200 && (await call(B, 'own', 'GET', '/api/me')).status === 200, 'an account made on one copy is signed in on the other');
@@ -33,7 +35,7 @@ try {
   const l = (await call(B, 'own', 'POST', `/api/storage/files/${up.id}/link`, {})).body.url; ok((await call(A, 'own', 'GET', l)).buf.equals(body), 'a private link made by one copy opens on the other, unchanged'); ok((await call(A, 'x', 'GET', l)).status === 403, 'and for nobody else');
   ok((await call(A, 'own', 'POST', '/api/storage/uploads', { bucket: 'participant-documents', memberId: me, name: 'big.pdf', size: 21 * 1024 * 1024 })).status === 413, 'files over 20 MB are refused here');
   const chk = async () => (await call(A, 'own', 'POST', '/api/admin/storage/check')).body.issues; ok((await chk()).length === 0, 'the health check finds everything in order');
-  const d = new DatabaseSync(file); d.exec("UPDATE cloud_files SET data = zeroblob(size) WHERE n = 3 AND path LIKE 'storage/%'"); ok((await chk()).some(i => i.type === 'corrupted' && i.id === up.id), 'it finds a damaged file'); d.exec("DELETE FROM cloud_files WHERE path LIKE 'storage/%'"); ok((await chk()).some(i => i.type === 'missing' && i.id === up.id), 'and a missing one');
+  const d = new (createRequire(import.meta.url)('../server/postgres.js').PostgresDatabase)(dbUrl); d.exec("UPDATE cloud_files SET data = decode(repeat('00', size::int), 'hex') WHERE n = 3 AND path LIKE 'storage/%'"); ok((await chk()).some(i => i.type === 'corrupted' && i.id === up.id), 'it finds a damaged file'); d.exec("DELETE FROM cloud_files WHERE path LIKE 'storage/%'"); ok((await chk()).some(i => i.type === 'missing' && i.id === up.id), 'and a missing one');
   const room = (await call(A, 'own', 'POST', '/api/arena/rooms', { prop: 'أ', opp: 'ب', speeches: [{ side: 'prop', label: 'x', sec: 60 }] })).body, ac = new AbortController();
   const s = await fetch(`${B}/api/arena/rooms/${room.code}/stream`, { signal: ac.signal }), rd = s.body.getReader(), dec = new TextDecoder(); let text = ''; (async () => { try { for (;;) { const { value, done } = await rd.read(); if (done) break; text += dec.decode(value); } } catch {} })();
   await new Promise(r => setTimeout(r, 1500)); const n0 = text.length; const ask = await call(A, 'phone', 'POST', `/api/arena/rooms/${room.code}/pair`, {}); const t1 = Date.now(); while (text.length === n0 && Date.now() - t1 < 5000) await new Promise(r => setTimeout(r, 50));

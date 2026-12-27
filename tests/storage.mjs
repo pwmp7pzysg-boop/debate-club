@@ -214,7 +214,7 @@ try {
     ok((await up(U.opp, e, one, 'mine.pdf')).status === 200, 'the other side may submit the same source without learning it was already there');
     const a = await up(U.prop, e, pdf(), 'same-name.pdf'), b = await up(U.prop, e, pdf(), 'same-name.pdf'); ok(a.status === 200 && b.status === 200 && a.id !== b.id && await sees(U.prop, a.id), 'a second file with the same name never replaces the first');
     for (let i = 0; i < 7; i++) var last = await begin(U.guest, { bucket: 'participant-documents' }, pdf(), `${i}.pdf`); ok(last.error === 'too_many_uploads', 'unfinished uploads are limited to 5 per person');
-    sql("UPDATE storage_files SET created_at = '2026-01-01T00:00:00.000Z' WHERE 0"); sql("DROP TRIGGER storage_original"); sql("UPDATE storage_files SET created_at = '2026-01-01T00:00:00.000Z' WHERE status = 'uploading'");
+    sql("UPDATE storage_files SET created_at = '2026-01-01T00:00:00.000Z' WHERE 1 = 0"); sql("DROP TRIGGER storage_original"); sql("UPDATE storage_files SET created_at = '2026-01-01T00:00:00.000Z' WHERE status = 'uploading'");
     await stop(); await start(); ok(readdirSync(join(data, 'storage/.incoming')).length === 0 && sql("SELECT COUNT(*) AS n FROM storage_files WHERE status = 'uploading'")[0].n === 0, 'uploads abandoned for a day are cleared');
     sql("UPDATE storage_files SET size = size WHERE status = 'uploading'");
   });

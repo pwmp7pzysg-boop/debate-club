@@ -306,13 +306,15 @@ function open(file) {
   const { CLOUD } = require('./cloud');
   let db;
   if (CLOUD) {
-    const { TursoDatabase } = require('./turso');
-    db = new TursoDatabase(process.env.TURSO_DATABASE_URL, process.env.TURSO_AUTH_TOKEN || '');
-    // Preparing the tables takes many trips over the network, so it is done once per version of the server's code.
+    const { PostgresDatabase } = require('./postgres');
+    db = new PostgresDatabase(CLOUD);
+    // Preparing the tables takes many trips over the network, so it is done once per version of the server's code, by one copy while the others wait.
     const h = require('node:crypto').createHash('sha256');
     for (const f of fs.readdirSync(__dirname).filter(f => f.endsWith('.js')).sort()) h.update(fs.readFileSync(path.join(__dirname, f)));
     db.build = h.digest('hex');
-    try { db.ready = db.prepare("SELECT value FROM settings WHERE key = 'server_build'").get()?.value === db.build; } catch (e) { if (!/no such table/.test(e.message)) throw e; }
+    const ready = () => { try { return db.prepare("SELECT value FROM settings WHERE key = 'server_build'").get()?.value === db.build; } catch (e) { if (!/no such table/.test(e.message)) throw e; return false; } };
+    db.ready = ready();
+    if (!db.ready) { db.exec('BEGIN IMMEDIATE'); db.helpers(); db.exec('CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)'); if (ready()) { db.exec('COMMIT'); db.ready = true; } }
     if (db.ready) return db;
   } else {
     db = new DatabaseSync(file);
@@ -341,7 +343,7 @@ function newRoles(db) {
     const slot = k => db.prepare('SELECT id FROM meeting_roles WHERE meeting_id = ? AND role_key = ?').get(m.id, k).id;
     const old = db.prepare(`SELECT b.id, mr.role_key FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id
       WHERE b.meeting_id = ? AND b.status IN ('pending','confirmed') AND (mr.role_key LIKE 'prop\\__' ESCAPE '\\' OR mr.role_key LIKE 'opp\\__' ESCAPE '\\' OR mr.role_key = 'judge_evaluator') ORDER BY b.id`).all(m.id);
-    const done = db.prepare("SELECT 1 FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id WHERE b.meeting_id = ? AND b.status = 'completed' AND mr.role_key GLOB '*p_[123]'").get(m.id);
+    const done = db.prepare("SELECT 1 FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id WHERE b.meeting_id = ? AND b.status = 'completed' AND mr.role_key IN ('prop_1','prop_2','prop_3','opp_1','opp_2','opp_3')").get(m.id);
     let n = 0;
     for (const b of old) {
       if (b.role_key === 'judge_evaluator') db.prepare('UPDATE bookings SET meeting_role_id = ? WHERE id = ?').run(slot('judge_1'), b.id);

@@ -2,9 +2,14 @@
   "name": "debate-club",
   "private": true,
   "version": "1.0.0",
-  "engines": { "node": ">=22.5.0 <27" },
+  "engines": {
+    "node": ">=22.5.0 <27"
+  },
   "scripts": {
     "start": "node server/server.js",
     "test": "node tests/journey.mjs && node tests/arena.mjs && node tests/audit.mjs && node tests/storage.mjs"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
   }
 }

@@ -106,7 +106,7 @@ module.exports = ({ route, db, tx, need, needArea, bad, forbid, notFound, L, now
   }
 
   // Open to everyone: the schedule and how many places are left. No names, except the club president's.
-  route('GET', '/api/public/sessions', () => db.prepare("SELECT * FROM meetings WHERE status = 'scheduled' AND date >= ? ORDER BY date, time").all(L.kuwaitToday()).map(m => {
+  route('GET', '/api/public/sessions', () => db.prepare("SELECT * FROM meetings WHERE status = 'scheduled' AND date >= ? ORDER BY date, time NULLS FIRST").all(L.kuwaitToday()).map(m => {
     const b = board(m, null);
     return { id: m.id, title_en: m.title_en, title_ar: m.title_ar, date: m.date, time: m.time, venue: m.venue, topic: m.topic, booking_open: m.booking_open, upcoming: true, today: isToday(m), cards: b.cards, teams: { status: b.published ? 'published' : 'none', prop: [], opp: [] } };
   }));
@@ -198,7 +198,7 @@ module.exports = ({ route, db, tx, need, needArea, bad, forbid, notFound, L, now
     for (let i = list.length - 1; i > 0; i--) { const j = crypto.randomInt(i + 1); [list[i], list[j]] = [list[j], list[i]]; }
     const teams = list.map((r, i) => ({ booking: r.booking_id, user: r.user_id, seat: [...PROP, ...OPP][i] })), version = crypto.randomBytes(8).toString('hex');
     db.prepare(`INSERT INTO team_draws (meeting_id, status, teams, version, draws, drawn_by, drawn_at) VALUES (?, 'draft', ?, ?, 1, ?, ?)
-      ON CONFLICT(meeting_id) DO UPDATE SET teams = excluded.teams, version = excluded.version, draws = draws + 1, drawn_by = excluded.drawn_by, drawn_at = excluded.drawn_at`).run(m.id, JSON.stringify(teams), version, u.id, now());
+      ON CONFLICT(meeting_id) DO UPDATE SET teams = excluded.teams, version = excluded.version, draws = team_draws.draws + 1, drawn_by = excluded.drawn_by, drawn_at = excluded.drawn_at`).run(m.id, JSON.stringify(teams), version, u.id, now());
     L.audit(db, u.id, 'teams.draw', `meeting:${m.id}`, { teams });
     return draftOut(drawRow(m.id), rowsOf(m.id));
   })());

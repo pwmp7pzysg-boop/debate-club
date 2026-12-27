@@ -254,7 +254,7 @@ route('GET', '/api/me', (ctx) => {
   const me = selfUser(u);
   // Celebrations not yet shown: new awards and levels reached since the last visit.
   const newAwards = db.prepare(`SELECT ua.id, a.name_en, a.name_ar, a.icon, a.color FROM user_awards ua JOIN awards a ON a.id = ua.award_id
-    WHERE ua.user_id = ? AND ua.seen = 0`).all(u.id);
+    WHERE ua.user_id = ? AND ua.seen = 0 ORDER BY ua.id`).all(u.id);
   me.celebrate = { awards: newAwards, level: me.level.index > u.level_seen ? me.level : null };
   return me;
 });
@@ -310,7 +310,7 @@ route('DELETE', '/api/me/avatar', (ctx) => {
 route('GET', '/api/members', (ctx) => {
   const v = need(ctx);
   const q = String(ctx.query.get('q') || '').trim().toLowerCase();
-  const rows = db.prepare("SELECT * FROM users WHERE status = 'active' ORDER BY name COLLATE NOCASE").all();
+  const rows = db.prepare("SELECT * FROM users WHERE status = 'active' ORDER BY lower(name), id").all();
   return rows.filter(u => !q || u.name.toLowerCase().includes(q)).map(u => L.publicUser(db, u, v));
 });
 
@@ -398,7 +398,7 @@ route('GET', '/api/meetings/:id', (ctx) => {
   const out = meetingOut(m, v);
   out.photos = db.prepare('SELECT id, file, caption FROM photos WHERE meeting_id = ? ORDER BY id').all(m.id);
   out.awards = db.prepare(`SELECT ua.id, ua.note, u.id AS user_id, u.name, u.avatar, a.name_en, a.name_ar, a.icon, a.color
-    FROM user_awards ua JOIN users u ON u.id = ua.user_id JOIN awards a ON a.id = ua.award_id WHERE ua.meeting_id = ?`).all(m.id);
+    FROM user_awards ua JOIN users u ON u.id = ua.user_id JOIN awards a ON a.id = ua.award_id WHERE ua.meeting_id = ? ORDER BY ua.id`).all(m.id);
   out.points_awarded = db.prepare("SELECT COALESCE(SUM(amount),0) AS t FROM points WHERE meeting_id = ? AND status = 'approved'").get(m.id).t;
   out.cancel_cutoff_hours = Number(L.setting(db, 'cancel_cutoff_hours'));
   return out;
@@ -455,7 +455,7 @@ route('GET', '/api/leaderboard', (ctx) => {
   const period = ctx.query.get('period') || 'all';
   if (!['all', 'month', 'year'].includes(period)) bad('invalid_period');
   const since = period === 'all' ? '0000' : L.periodStart(period);
-  const users = db.prepare("SELECT * FROM users WHERE status = 'active'").all();
+  const users = db.prepare("SELECT * FROM users WHERE status = 'active' ORDER BY id").all();
   const byId = new Map(users.map(u => [u.id, u]));
   const pts = db.prepare("SELECT user_id, SUM(amount) AS t FROM points WHERE status = 'approved' AND created_at >= ? GROUP BY user_id").all(since);
   const ptsMap = new Map(pts.map(p => [p.user_id, p.t]));
@@ -467,7 +467,7 @@ route('GET', '/api/leaderboard', (ctx) => {
   };
   const roleTop = kinds => top(`SELECT b.user_id, COUNT(*) AS n FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN role_types rt ON rt.key = mr.role_key
     JOIN users u ON u.id = b.user_id AND u.status = 'active'
-    WHERE b.status = 'completed' AND b.decided_at >= ? ${kinds ? `AND rt.kind IN (${kinds})` : ''} GROUP BY b.user_id ORDER BY n DESC LIMIT 1`);
+    WHERE b.status = 'completed' AND b.decided_at >= ? ${kinds ? `AND rt.kind IN (${kinds})` : ''} GROUP BY b.user_id ORDER BY n DESC, user_id LIMIT 1`);
   return {
     ranking,
     spotlight: {
@@ -475,7 +475,7 @@ route('GET', '/api/leaderboard', (ctx) => {
       top_debater: roleTop("'speaker'"),
       top_judge: roleTop("'judge'"),
       top_recruiter: top(`SELECT referred_by AS user_id, COUNT(*) AS n FROM users WHERE recruit_status = 'verified' AND joined_at >= ?
-        AND referred_by IN (SELECT id FROM users WHERE status = 'active') GROUP BY referred_by ORDER BY n DESC LIMIT 1`),
+        AND referred_by IN (SELECT id FROM users WHERE status = 'active') GROUP BY referred_by ORDER BY n DESC, user_id LIMIT 1`),
     },
     recent_awards: db.prepare(`SELECT ua.awarded_at, u.id AS user_id, u.name, u.avatar, a.name_en, a.name_ar, a.icon, a.color FROM user_awards ua
       JOIN users u ON u.id = ua.user_id JOIN awards a ON a.id = ua.award_id WHERE u.status = 'active' AND u.visibility = 'members' ORDER BY ua.awarded_at DESC LIMIT 8`).all(),
@@ -489,7 +489,7 @@ route('GET', '/api/feed', (ctx) => {
   const rows = db.prepare(`SELECT a.id, a.kind, a.data, a.created_at, a.meeting_id, u.id AS user_id, u.name, u.avatar, u.visibility,
       m.title_en, m.title_ar, m.date
     FROM activity a LEFT JOIN users u ON u.id = a.user_id LEFT JOIN meetings m ON m.id = a.meeting_id
-    WHERE a.id < ? AND (? IS NULL OR a.kind = ?) AND (u.id IS NULL OR (u.status = 'active' AND u.visibility = 'members'))
+    WHERE a.id < ? AND (CAST(? AS TEXT) IS NULL OR a.kind = ?) AND (u.id IS NULL OR (u.status = 'active' AND u.visibility = 'members'))
       AND (m.id IS NULL OR m.status <> 'archived')
     ORDER BY a.id DESC LIMIT 30`).all(before, kind, kind);
   return rows.map(r => Object.assign(r, { data: JSON.parse(r.data || '{}') }));
@@ -1004,7 +1004,7 @@ route('POST', '/api/admin/announcements', (ctx) => {
 function pollResults(pollId) {
   const opts = db.prepare(`SELECT o.id, o.label, o.user_id, u.avatar, COUNT(v.id) AS votes FROM poll_options o
     LEFT JOIN poll_votes v ON v.option_id = o.id LEFT JOIN users u ON u.id = o.user_id
-    WHERE o.poll_id = ? GROUP BY o.id ORDER BY o.sort, o.id`).all(pollId);
+    WHERE o.poll_id = ? GROUP BY o.id, u.avatar ORDER BY o.sort, o.id`).all(pollId);
   const total = opts.reduce((s, o) => s + o.votes, 0);
   const max = Math.max(0, ...opts.map(o => o.votes));
   return { total, options: opts, winners: max > 0 ? opts.filter(o => o.votes === max).map(o => o.id) : [] };
@@ -1101,7 +1101,7 @@ function votesOf(ctx) {
   return { u, m };
 }
 function votesOut(u, m) {
-  const polls = db.prepare('SELECT * FROM polls WHERE meeting_id = ? AND kind IS NOT NULL').all(m.id);
+  const polls = db.prepare('SELECT * FROM polls WHERE meeting_id = ? AND kind IS NOT NULL ORDER BY id').all(m.id);
   return { meeting: { id: m.id, title_en: m.title_en, title_ar: m.title_ar, date: m.date }, can_set: sessions.canSetVotes(u, m.id), can_see: sessions.canSeeVotes(u, m.id), timekeeper: sessions.timekeeperOf(m.id)?.name || null,
     booked: db.prepare(`SELECT u.name FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN role_types rt ON rt.key = mr.role_key JOIN users u ON u.id = b.user_id
       WHERE b.meeting_id = ? AND b.status IN ('confirmed','completed') AND rt.kind = 'speaker' ORDER BY rt.sort`).all(m.id).map(x => x.name),
@@ -1119,7 +1119,7 @@ route('POST', '/api/meetings/:id/votes', (ctx) => {
       if (!Array.isArray(ctx.body[kind]) || ctx.body[kind].length > 40) bad('invalid_names');
       const names = [...new Set(ctx.body[kind].map(n => str(n, 80, 'label', { required: true }).replace(/\s+/g, ' ')))];
       let p = db.prepare('SELECT * FROM polls WHERE meeting_id = ? AND kind = ?').get(m.id, kind);
-      const have = p ? db.prepare('SELECT id, label FROM poll_options WHERE poll_id = ?').all(p.id) : [];
+      const have = p ? db.prepare('SELECT id, label FROM poll_options WHERE poll_id = ? ORDER BY id').all(p.id) : [];
       const add = names.filter(n => !have.some(o => o.label === n)), drop = have.filter(o => !names.includes(o.label));
       if (add.length || drop.length) {
         if (p && !['draft', 'open'].includes(p.status)) bad('poll_closed');
@@ -1392,6 +1392,6 @@ if (require.main === module) {
   setInterval(() => db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now()), 3600e3).unref();
 }
 
-if (cloud.on && !db.ready) { db.prepare("INSERT INTO settings (key, value) VALUES ('server_build', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(db.build); db.ready = true; }
+if (cloud.on && !db.ready) { db.prepare("INSERT INTO settings (key, value) VALUES ('server_build', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(db.build); db.exec('COMMIT'); db.ready = true; }
 
 module.exports = { handle, db, sendReminders };
