@@ -10,11 +10,11 @@ const WAIT_MS = 20000, LOCK = 7264519;
 
 // Functions SQLite has and Postgres doesn't. They live in the site's own schema.
 const HELPERS = `
-CREATE OR REPLACE FUNCTION datetime(t text, shift text) RETURNS text LANGUAGE sql STABLE STRICT AS
+CREATE OR REPLACE FUNCTION datetime(t text, shift text) RETURNS text LANGUAGE sql STABLE STRICT SET search_path = pg_catalog AS
   $$ SELECT to_char(((CASE WHEN t = 'now' THEN now() ELSE t::timestamptz END) + shift::interval) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') $$;
-CREATE OR REPLACE FUNCTION json_extract(d text, p text) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS
+CREATE OR REPLACE FUNCTION json_extract(d text, p text) RETURNS text LANGUAGE sql IMMUTABLE STRICT SET search_path = pg_catalog AS
   $$ SELECT d::jsonb #>> string_to_array(substr(p, 3), '.') $$;
-CREATE OR REPLACE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION '%', TG_ARGV[0]; END $$;`;
+CREATE OR REPLACE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $$ BEGIN RAISE EXCEPTION '%', TG_ARGV[0]; END $$;`;
 
 function ddl(sql) {
   return sql.replace(/--[^\n]*/g, '').replace(/PRAGMA [^;]+;?/g, '')

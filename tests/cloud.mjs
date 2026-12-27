@@ -3,7 +3,6 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { database } from './on-postgres.mjs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +17,8 @@ const jar = {}; const call = async (base, who, method, p, body, raw) => {
   const b = Buffer.from(await r.arrayBuffer()); let j = null; try { j = JSON.parse(b); } catch {} return { status: r.status, body: j, buf: b };
 };
 try {
-  const dbUrl = await database(dir), env = { SUPABASE_DB_URL: dbUrl, SETUP_CODE: 'test-setup-code-1234' };
+  // CLOUD_TEST_URL: an empty database elsewhere, for a rehearsal over the real network.
+  const dbUrl = process.env.CLOUD_TEST_URL || await (await import('./on-postgres.mjs')).database(dir), env = { SUPABASE_DB_URL: dbUrl, SETUP_CODE: 'test-setup-code-1234' };
   for (const [e, n] of [[{ ...env, SETUP_CODE: '' }, 'setup code'], [{ SETUP_CODE: 'x' }, 'database']]) ok((await call(await copy(9, e), 'x', 'GET', '/api/setup')).status === 503, `without its ${n} the site stays closed`);
   const [A, B] = await Promise.all([copy(1, env), copy(2, env)]), t0 = Date.now(); ok(A !== B, 'two copies can start together on an empty database'); await copy(3, env); console.log(`    later copy ready in ${Date.now() - t0} ms`);
   const own = { name: 'Owner', email: 'o@club.test', password: 'owner-pass-123' };
