@@ -95,6 +95,8 @@ export const STRINGS = {
 
   // profile
   'prof.achievements': ['Achievements', 'إنجازات'], 'prof.level': ['Level', 'المستوى'], 'prof.docs': ['Documents', 'المستندات'],
+  'prof.drop_photo': ['Drag a picture here to change your photo', 'اسحب صورة إلى هنا لتغيير صورتك'],
+  'err.photo_too_big': ['This picture is larger than 40 MB. Choose a smaller one.', 'حجم الصورة أكبر من 40 ميجابايت. اختر صورة أصغر.'], 'err.photo_unreadable': ["We couldn't open this file as a picture. Try a JPG or PNG.", 'تعذّر فتح هذا الملف كصورة. جرّب صورة JPG أو PNG.'],
   'prof.photo': ['Change photo', 'تغيير الصورة'], 'prof.photo_saved': ['Photo updated', 'تم تحديث الصورة'], 'prof.joined': ['Joined', 'انضم'],
   'prof.no_bio': ['Add a short bio so members get to know you.', 'أضف نبذة قصيرة ليتعرف عليك الأعضاء.'], 'prof.edit': ['Edit profile', 'تعديل الملف'],
   'prof.roles_done': ['Roles', 'الأدوار'], 'prof.awards': ['Awards & badges', 'الجوائز والأوسمة'], 'prof.recruits': ['Recruits', 'المنضمّون عبرك'],

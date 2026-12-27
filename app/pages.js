@@ -4,6 +4,7 @@ import { locale, api, state, t, L, tx, html, raw, esc, icon, avatar, badge, leve
 import { renderMountain } from './mountain.js';
 import { filesPanel } from './files.js';
 import { certCards, wireCerts } from './cert.js';
+import { squarePhoto, dropPhoto, PHOTO_TYPES } from './photo.js';
 import { sessionWidget, intent, dateBox, roleTool, toolCard, teamPill, poster, artCards } from './session.js';
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -160,7 +161,7 @@ export async function profilePage(el, id, tab) {
   mount(el, html`<div class="narrow">${own ? '' : html`<a class="back" href="#/community">${icon('chevron', 'flip')}${t('nav.community')}</a>`}
   <section class="card">
     <div class="phead"><div class="p-avatar">${avatar(p, 84)}${own ? html`<button class="icon-btn cam" id="camBtn" aria-label="${t('prof.photo')}">${icon('camera')}</button>` : ''}</div>
-      <div><h1>${p.name}</h1><p class="p-meta">${p.limited ? '' : html`<span class="pill st-active">${t('prof.member')}</span>`}${p.position && p.position !== 'member' ? html`<span class="pill st-fixed">${t('role.' + p.position)}</span>` : ''}${p.joined_at ? html`<span>${t('prof.joined')} ${fmtDate(p.joined_at, { month: 'long', year: 'numeric' })}</span>` : ''}</p></div>
+      <div><h1>${p.name}</h1><p class="p-meta">${p.limited ? '' : html`<span class="pill st-active">${t('prof.member')}</span>`}${p.position && p.position !== 'member' ? html`<span class="pill st-fixed">${t('role.' + p.position)}</span>` : ''}${p.joined_at ? html`<span>${t('prof.joined')} ${fmtDate(p.joined_at, { month: 'long', year: 'numeric' })}</span>` : ''}</p>${own ? html`<p class="drop-hint">${icon('image')}${t('prof.drop_photo')}</p>` : ''}</div>
       ${own ? html`<button class="btn ghost sm" id="editBtn">${icon('edit')}${t('prof.edit')}</button>` : ''}</div>
     ${p.bio ? html`<p class="bio" dir="auto">${p.bio}</p>` : own ? html`<button class="p-addbio" id="addBio">${icon('plus')}${t('prof.no_bio')}</button>` : ''}
     ${p.limited ? '' : html`<dl class="pstats"><div><dt>${t('prof.sessions')}</dt><dd>${num(p.counts.meetings)}</dd></div><div><dt>${t('prof.debates')}</dt><dd>${num(p.counts.speaker)}</dd></div><div><dt>${t('prof.achievements')}</dt><dd>${num(p.awards.length)}</dd></div></dl>`}
@@ -206,6 +207,7 @@ export async function profilePage(el, id, tab) {
   const widget = sessionWidget($('#nextup', el), { mode: 'profile' });
   $('#editBtn', el).onclick = () => editProfile();
   $('#camBtn', el).onclick = () => uploadAvatar();
+  dropPhoto($('.phead', el).parentElement, saveAvatar);
   if ($('#addBio', el)) $('#addBio', el).onclick = () => editProfile('bio');
   $('#ptsHist', el).addEventListener('toggle', async e => {
     if (!e.target.open || e.target.dataset.loaded) return;
@@ -220,25 +222,17 @@ export async function profilePage(el, id, tab) {
 
 function uploadAvatar() {
   const input = document.createElement('input');
-  input.type = 'file'; input.accept = 'image/png,image/jpeg,image/webp';
-  input.onchange = async () => {
-    const f = input.files[0]; if (!f) return;
-    if (f.size > 3 * 1024 * 1024) return toast(t('err.too_large'), 'err');
-    const blob = await shrink(f);
-    const r = await act(null, () => api('/me/avatar', { method: 'POST', raw: blob }), t('prof.photo_saved'));
-    if (r) { state.me.avatar = r.avatar; window.dispatchEvent(new Event('hashchange')); }
-  };
+  input.type = 'file'; input.accept = PHOTO_TYPES;
+  input.onchange = () => { if (input.files[0]) saveAvatar(input.files[0]); };
   input.click();
 }
-// Resize big photos in the browser before upload (square crop, 512px, JPEG).
-async function shrink(file) {
-  try {
-    const img = await createImageBitmap(file);
-    const s = Math.min(img.width, img.height), size = Math.min(512, s);
-    const c = document.createElement('canvas'); c.width = c.height = size;
-    c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
-    return await new Promise(r => c.toBlob(b => r(b), 'image/jpeg', 0.88));
-  } catch { return file; }
+let savingPhoto = false;
+async function saveAvatar(file) {
+  if (savingPhoto) return;
+  savingPhoto = true; const box = $('.p-avatar'); box?.classList.add('busy'); box?.setAttribute('aria-busy', 'true');
+  const r = await act($('#camBtn'), async () => api('/me/avatar', { method: 'POST', raw: await squarePhoto(file) }), t('prof.photo_saved'));
+  savingPhoto = false; box?.classList.remove('busy'); box?.removeAttribute('aria-busy');
+  if (r) { state.me.avatar = r.avatar; window.dispatchEvent(new Event('hashchange')); }
 }
 
 export function editProfile(focus) {
