@@ -16,6 +16,7 @@ export const STRINGS = {
   'nav.book': ['Book a Role', 'حجز الأدوار'], 'nav.mountain': ['Achievement Mountain', 'جبل الإنجاز'], 'nav.awards': ['Awards & badges', 'الجوائز والأوسمة'],
   'nav.leaderboard': ['Leaderboard', 'لوحة الصدارة'], 'nav.members': ['Members Directory', 'دليل الأعضاء'], 'nav.activity': ['Community Activity', 'نشاط المجتمع'],
   'nav.invite': ['Invite a Friend', 'ادعُ صديقاً'], 'nav.history': ['Debate History', 'سجل المناظرات'], 'nav.notifications': ['Notifications', 'الإشعارات'],
+  'view.member': ['View as a member', 'شاهد الموقع كعضو'], 'view.now': ['You are seeing the site as a member sees it. Anything you do here is real.', 'أنت ترى الموقع كما يراه العضو. ما تفعله هنا حقيقي.'], 'view.back': ['Back to admin view', 'العودة لعرض المشرف'],
   'nav.admin': ['Admin Dashboard', 'لوحة الإدارة'], 'nav.tools': ['Debate tools', 'أدوات المناظرة'], 'nav.manage': ['Management', 'الإدارة'],
   'nav.arena': ['Debate Arena', 'ميدان الحجة'], 'nav.timer': ['Debate Timer', 'مؤقت المناظرة'], 'nav.guide': ['Session Guide', 'دليل الجلسة'],
 

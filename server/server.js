@@ -133,13 +133,16 @@ function removeUpload(url) {
 }
 
 const sessionToken = req => /(?:^|;\s*)sid=([a-f0-9]{64})/.exec(req.headers.cookie || '')?.[1] || null;
+const memberView = req => /(?:^|;\s*)view=member(?:;|$)/.test(req.headers.cookie || '');
 function currentUser(req) {
   const token = sessionToken(req);
   if (!token) return null;
   const s = db.prepare('SELECT user_id, expires_at FROM sessions WHERE token_hash = ?').get(sha(token));
   if (!s || s.expires_at < Date.now()) return null;
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(s.user_id);
-  return u && u.status === 'active' ? u : null;
+  if (!u || u.status !== 'active') return null;
+  // An admin looking at the site as a member really is treated as one. The cookie can only take rights away.
+  return u.role !== 'member' && memberView(req) ? { ...u, role: 'member', areas: '[]' } : u;
 }
 const secure = req => req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
 function startSession({ req, res }, userId) {
@@ -153,7 +156,7 @@ function selfUser(u) {
   const lv = L.levelFor(L.levels(db), pub.points);
   return Object.assign(pub, {
     email: u.email, role: u.role, areas: JSON.parse(u.areas || '[]'), visibility: u.visibility, lang: u.lang,
-    referral_code: u.referral_code, progress: lv.progress, to_next: lv.toNext,
+    referral_code: u.referral_code, member_view: u.role === 'member' && db.prepare('SELECT role FROM users WHERE id = ?').get(u.id).role !== 'member', progress: lv.progress, to_next: lv.toNext,
     next_level: lv.next ? { name_en: lv.next.name_en, name_ar: lv.next.name_ar, min_points: lv.next.min_points } : null,
     unread: db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND read = 0').get(u.id).n,
   });

@@ -137,6 +137,7 @@ legend { font-weight: 600; font-size: 14px; padding: 0 6px; }
 
 /* ---------- header and navigation ---------- */
 .top { position: sticky; top: 0; z-index: 20; background: var(--surface-000);  border-bottom: 1px solid var(--line); }
+.as-member { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 12px; padding: 8px var(--space-4); background: #f4b42b; color: #0a2546; font-size: 14px; font-weight: 600; } .as-member .btn { background: #0a2546; color: #fff; border-color: #0a2546; } @media print { .as-member { display: none; } }
 .top-in { max-width: calc(var(--wrap) + 2 * var(--space-5)); margin: 0 auto; height: var(--top-h); padding: 0 var(--space-5); display: flex; align-items: center; gap: var(--space-5); }
 .brand { display: flex; align-items: center; gap: 10px; color: var(--head); font-weight: 600; font-size: 16px; text-decoration: none !important; min-width: 0; }
 .wm { display: block; width: 138px; aspect-ratio: 1155 / 410; background: var(--wm) center / contain no-repeat; flex: none; }

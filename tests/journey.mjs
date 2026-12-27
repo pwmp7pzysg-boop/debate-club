@@ -270,6 +270,13 @@ try {
   await owner.patch('/admin/meetings/' + nm.body.id, { status: 'archived' });
   ok((await ali.get('/meetings/' + nm.body.id)).status === 404, 'archived meeting hidden from members');
 
+  section('View as a member');
+  owner.cookies.view = 'member'; const vm = (await owner.get('/me')).body;
+  ok(vm.role === 'member' && vm.member_view === true && vm.name === (await owner.get('/me')).body.name, 'the owner can look at the site as a member');
+  ok((await owner.get('/admin/overview')).status === 403 && (await owner.post(`/admin/members/${noorId}/role`, { role: 'member' })).status === 403, 'admin pages and actions are really closed meanwhile');
+  delete owner.cookies.view; const vo = (await owner.get('/me')).body; ok(vo.role === 'super_admin' && !vo.member_view && (await owner.get('/admin/overview')).status === 200, 'and everything is back afterwards');
+  for (const v of ['admin', 'super_admin', 'member']) { sara.cookies.view = v; ok((await sara.get('/me')).body.role === 'member' && (await sara.get('/admin/overview')).status === 403, `a member gains nothing from it (${v})`); } delete sara.cookies.view;
+
   section('Static pages');
   for (const p of ['/', '/app/main.js', '/app/app.css', '/tokens.css', '/session.html', '/design.html']) ok((await fetch(base + p)).status === 200, 'serves ' + p);
   ok((await fetch(base + '/server/db.js')).status === 404, 'server code is not served');

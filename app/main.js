@@ -110,9 +110,11 @@ async function guard(fn, el = app) {
 export function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
 
 // ---------- shell ----------
+// Admins can look at the site as an ordinary member; the server applies it (see memberView there). Ends when the browser closes.
+const setView = v => { document.cookie = `view=${v}; Path=/; SameSite=Strict${v ? '' : '; Max-Age=0'}`; };
 function paintShell() {
   const club = L(state.setup.club.en, state.setup.club.ar);
-  app.innerHTML = String(html`
+  app.innerHTML = String(html`${state.me.member_view ? html`<div class="as-member" role="status">${icon('eye')}<span>${t('view.now')}</span><button class="btn sm" data-view="">${t('view.back')}</button></div>` : ''}
   <header class="top"><div class="top-in">
     <a class="brand" href="#/"><span class="wm" aria-hidden="true"></span><span class="sr">${club}</span></a>
     <nav class="mainnav" id="nav" aria-label="${t('nav.main')}"></nav>
@@ -121,7 +123,7 @@ function paintShell() {
       <button class="me-btn" id="meBtn" aria-haspopup="true" aria-expanded="false" aria-controls="meMenu" aria-label="${t('nav.account')}">${avatar(state.me, 34)}</button>
       <div class="menu" id="meMenu" hidden>
         <div class="menu-h"><b>${state.me.name}</b><small>${state.me.email}</small></div>
-        ${isAdmin() ? html`<a href="#/admin">${icon('shield')}${t('nav.admin')}</a>` : ''}
+        ${isAdmin() ? html`<a href="#/admin">${icon('shield')}${t('nav.admin')}</a><button data-view="member">${icon('eye')}${t('view.member')}</button>` : state.me.member_view ? html`<button data-view="">${icon('shield')}${t('view.back')}</button>` : ''}
         <button id="editMe">${icon('edit')}${t('prof.edit')}</button>
         <button id="langBtn">${icon('globe')}${t('lang.switch')}</button>
         <button id="modeBtn"></button>
@@ -143,12 +145,13 @@ function paintShell() {
     state.mode = dark ? 'light' : 'dark'; localStorage.setItem('mode', state.mode); applyLocale();
     paintMode();
   };
+  app.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { setView(b.dataset.view); location.hash = '#/'; location.reload(); });
   const meBtn = $('#meBtn'), menu = $('#meMenu');
   meBtn.onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; meBtn.setAttribute('aria-expanded', String(!menu.hidden)); };
   const shut = back => { if (menu.hidden) return; menu.hidden = true; meBtn.setAttribute('aria-expanded', 'false'); if (back) meBtn.focus(); };
   document.addEventListener('click', e => { if (!menu.contains(e.target)) shut(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape') shut(true); });
-  $('#logoutBtn').onclick = async () => { await api('/logout', { method: 'POST' }).catch(() => {}); state.me = null; location.hash = '#/login'; location.reload(); };
+  $('#logoutBtn').onclick = async () => { setView(''); await api('/logout', { method: 'POST' }).catch(() => {}); state.me = null; location.hash = '#/login'; location.reload(); };
   paintBell();
 }
 function paintNav(head) {
