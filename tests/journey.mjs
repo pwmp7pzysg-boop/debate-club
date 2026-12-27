@@ -63,6 +63,9 @@ try {
   ok((await guest.post('/register', { name: 'Dup', email: 'ALI@club.test', password: 'dup-pass-123' })).body.error === 'email_taken', 'duplicate email refused (case-insensitive)');
   await noor.post('/register', { name: 'Noor Admin', email: 'noor@club.test', password: 'noor-pass-123' });
   const noorId = (await noor.get('/me')).body.id;
+  const hears = async p => (await p.get('/notifications')).body.map(n => n.text_ar + ' ' + n.link);
+  const told = await hears(owner); ok(told.filter(x => x === 'عضو جديد في النادي: Noor Admin #/u/' + noorId).length === 1 && told.some(x => /عضو جديد في النادي: Sara Khaled/.test(x)), 'the owner is told about each new member', told);
+  ok(told.filter(x => /Ali Ahmad/.test(x)).length === 1, 'and only once about somebody they invited'); ok(!(await hears(ali)).some(x => /عضو جديد/.test(x)), 'other members are not told');
   ok((await ali.post('/logout')).status === 200 && (await ali.get('/me')).status === 401, 'logout ends session');
   ok((await ali.post('/login', { email: 'ali@club.test', password: 'wrong-pass-1' })).status === 401, 'wrong password refused');
   ok((await ali.post('/login', { email: 'ali@club.test', password: 'ali-pass-123' })).status === 200, 'login works');
@@ -86,6 +89,7 @@ try {
   ok((await owner.post(`/admin/members/${noorId}/role`, { role: 'admin', areas: ['bookings', 'points', 'voting', 'bogus'] })).status === 200, 'owner appoints Noor (bookings, points, voting)');
   const noorMe = (await noor.get('/me')).body;
   ok(noorMe.role === 'admin' && noorMe.areas.join() === 'bookings,points,voting', 'Noor areas saved, bogus area dropped');
+  await new Client('late').post('/register', { name: 'Late Joiner', email: 'late@club.test', password: 'late-pass-123' }); ok(!(await hears(noor)).some(x => /Late Joiner/.test(x)) && (await hears(owner)).some(x => /Late Joiner/.test(x)), 'an admin without the members area is not told');
   ok((await noor.get('/admin/members')).status === 403, 'Noor cannot manage members (no area)');
   ok((await noor.put('/admin/levels', [])).status === 403, 'Noor cannot edit levels (super only)');
 

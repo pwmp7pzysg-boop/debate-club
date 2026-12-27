@@ -223,6 +223,9 @@ route('POST', '/api/register', (ctx) => {
         ctx.body.lang === 'en' ? 'en' : 'ar').lastInsertRowid);
     L.activity(db, 'joined', id);
     if (referrer) L.notify(db, referrer.id, 'referral', `${name} joined with your code — waiting for verification.`, `${name} انضم برمزك — بانتظار التحقق.`, '#/invite');
+    // The owner and the admins who manage members hear about every new member (whoever invited them has just been told).
+    for (const a of db.prepare("SELECT * FROM users WHERE role IN ('admin','super_admin') AND status = 'active'").all())
+      if (L.hasArea(a, 'members') && a.id !== referrer?.id) L.notify(db, a.id, 'admin', `${name} joined the club.`, `عضو جديد في النادي: ${name}`, `#/u/${id}`);
     startSession(ctx, id);
     return { ok: true };
   })();
