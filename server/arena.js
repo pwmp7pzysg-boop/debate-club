@@ -5,8 +5,8 @@ const MOTIONS = require('./motions');
 const CATS = ['social', 'political', 'economic', 'environment', 'history', 'sports', 'tech', 'education', 'health', 'ethics', 'culture'];
 const ROOM_HOURS = 12;
 
-module.exports = function arena({ route, db, tx, need, bad, forbid, notFound, HttpError, L, now, str, int, deviceId, newDevice, ipOf }) {
-  db.exec(`
+module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFound, HttpError, L, now, str, int, deviceId, newDevice, ipOf }) {
+  if (!db.ready) db.exec(`
   CREATE TABLE IF NOT EXISTS motions (
     id INTEGER PRIMARY KEY, text TEXT NOT NULL, cats TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'approved',
     submitted_by INTEGER REFERENCES users(id), note TEXT, created_at TEXT NOT NULL
@@ -44,33 +44,34 @@ module.exports = function arena({ route, db, tx, need, bad, forbid, notFound, Ht
   CREATE TRIGGER IF NOT EXISTS t_match_two_teams BEFORE INSERT ON t_matches
     WHEN NEW.prop_team = NEW.opp_team BEGIN SELECT RAISE(ABORT, 'a team cannot meet itself'); END;`);
   // Which live room decided a match, so a corrected room result can correct it but never replaces a score entered by hand.
-  if (!db.prepare('PRAGMA table_info(t_matches)').all().some(c => c.name === 'result_room')) db.exec('ALTER TABLE t_matches ADD COLUMN result_room INTEGER');
+  if (!db.ready && !db.prepare('PRAGMA table_info(t_matches)').all().some(c => c.name === 'result_room')) db.exec('ALTER TABLE t_matches ADD COLUMN result_room INTEGER');
 
   // Seed the motion bank once (new motions in motions.js are added on later starts).
   const ins = db.prepare("INSERT OR IGNORE INTO motions (text, cats, status, created_at) VALUES (?, ?, 'approved', ?)");
-  for (const [text, cats] of MOTIONS) ins.run(text, JSON.stringify(cats), now());
+  if (!db.ready) for (const [text, cats] of MOTIONS) ins.run(text, JSON.stringify(cats), now());
 
   const sha = s => crypto.createHash('sha256').update(s).digest('hex');
   const canModerate = u => L.hasArea(u, 'meetings');
 
   // ---------- simple per-IP limits (10-minute windows) ----------
   // 'guess' counts only wrong codes, so a full classroom behind one address can keep using a valid one.
-  const tries = new Map();
+  const tries = cloud.map('tries');
   const WINDOW = 10 * 60e3;
   const bucket = (req, kind) => {
     const key = kind + ' ' + ipOf(req);
     let t = tries.get(key);
-    if (!t || Date.now() - t.at > WINDOW) { t = { n: 0, at: Date.now() }; tries.set(key, t); }
+    if (!t || Date.now() - t.at > WINDOW) { t = { n: 0, at: Date.now() }; }
     return t;
   };
   setInterval(() => { for (const [k, t] of tries) if (Date.now() - t.at > WINDOW) tries.delete(k); }, WINDOW).unref();
-  function limit(req, kind) { if (++bucket(req, kind).n > 60) throw new HttpError(429, 'locked'); }
+  const count = (req, kind) => { const t = bucket(req, kind); t.n++; tries.set(kind + ' ' + ipOf(req), t); return t.n; };
+  function limit(req, kind) { if (count(req, kind) > 60) throw new HttpError(429, 'locked'); }
   // Look something up by its public code; too many wrong codes lock this address for a while.
   function byCode(req, find) {
     const t = bucket(req, 'guess');
     if (t.n >= 60) throw new HttpError(429, 'locked');
     const row = find();
-    if (!row) { t.n++; notFound(); }
+    if (!row) { count(req, 'guess'); notFound(); }
     return row;
   }
 
@@ -137,11 +138,11 @@ module.exports = function arena({ route, db, tx, need, bad, forbid, notFound, Ht
     return r;
   };
   // Devices asking to control a room: room id -> [{ id, hash, pin, at }]. Kept in memory: after a restart the phone simply asks again.
-  const asks = new Map();
+  const asks = cloud.map('asks');
   const ASK_MS = 2 * 60e3;
   const pending = r => {
-    const list = (asks.get(r.id) || []).filter(a => Date.now() - a.at < ASK_MS);
-    if (list.length) asks.set(r.id, list); else asks.delete(r.id);
+    const all = asks.get(r.id) || [], list = all.filter(a => Date.now() - a.at < ASK_MS);
+    if (list.length !== all.length) { if (list.length) asks.set(r.id, list); else asks.delete(r.id); }
     return list;
   };
   const ballotsOf = r => db.prepare('SELECT judge, winner, prop_score, opp_score, best, note FROM arena_ballots WHERE room_id = ? ORDER BY id').all(r.id);
@@ -350,7 +351,20 @@ module.exports = function arena({ route, db, tx, need, bad, forbid, notFound, Ht
     if (!streams.has(r.code)) streams.set(r.code, new Set());
     const set = streams.get(r.code); set.add(ctx.res);
     const ping = setInterval(() => ctx.res.write(': ping\n\n'), 25000);
-    ctx.req.on('close', () => { clearInterval(ping); set.delete(ctx.res); if (!set.size) streams.delete(r.code); });
+    // On Vercel another copy of the server may take the change, so this one looks for it; and a request may not last for ever, so the page reconnects.
+    const end = cloud.on && setTimeout(() => ctx.res.end(), 270e3);
+    if (cloud.on && !set.watch) {
+      let last = '';
+      set.watch = setInterval(() => {
+        try {
+          const x = roomRow(r.code), out = x && roomOut(x), sig = JSON.stringify(out && { ...out, now: 0 });
+          if (last && sig !== last) for (const res of set) res.write(`data: ${JSON.stringify(out || { gone: true })}\n\n`);
+          last = sig;
+        } catch (e) { console.error(e); }
+      }, 1000);
+    }
+    ctx.res.on('close', () => { clearTimeout(end); clearInterval(ping); set.delete(ctx.res); if (!set.size) { clearInterval(set.watch); if (streams.get(r.code) === set) streams.delete(r.code); } });
+    if (!cloud.on) ctx.req.on('close', () => { clearInterval(ping); set.delete(ctx.res); if (!set.size) streams.delete(r.code); });
   });
 
   // ================= Tournaments =================

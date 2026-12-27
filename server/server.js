@@ -6,12 +6,14 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { open, now, transaction, addMeetingRoles, CARDS } = require('./db');
 const L = require('./logic');
+const cloudOf = require('./cloud');
 
 const ROOT = path.resolve(__dirname, '..');
-const DATA = path.resolve(process.env.CLUB_DATA || path.join(ROOT, 'data'));
+const DATA = path.resolve(process.env.CLUB_DATA || (cloudOf.CLOUD ? '/tmp/club' : path.join(ROOT, 'data')));
 const UPLOADS = path.join(DATA, 'uploads');
 fs.mkdirSync(UPLOADS, { recursive: true });
 const db = open(path.join(DATA, 'club.db'));
+const cloud = cloudOf(db, DATA);
 const tx = fn => transaction(db, fn);
 
 const AREAS = ['members', 'meetings', 'bookings', 'voting', 'points', 'awards', 'reports', 'announcements'];
@@ -69,10 +71,10 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // Login throttling: 5 wrong passwords lock that account for 15 minutes for the address that tried them,
 // so nobody can lock a member out from elsewhere. 50 wrong attempts on any accounts lock the address itself.
 const LOCK_MS = 15 * 60 * 1000;
-const fails = new Map();
+const fails = cloud.map('fails');
 // Behind a host's proxy every visitor shares the proxy's address, so the attempt limits need the header where the host puts the real one.
 // Set CLIENT_IP_HEADER only to a header the host itself overwrites: otherwise visitors could write their own.
-const IP_HEADER = (process.env.CLIENT_IP_HEADER || '').toLowerCase();
+const IP_HEADER = (process.env.CLIENT_IP_HEADER || (process.env.VERCEL ? 'x-real-ip' : '')).toLowerCase();
 const ipOf = req => (IP_HEADER && String(req.headers[IP_HEADER] || '').split(',')[0].trim().slice(0, 64)) || req.socket.remoteAddress || 'x';
 ipOf.proxied = !!IP_HEADER;
 const failKeys = (req, email) => [[`${ipOf(req)} ${email}`, 5], [ipOf(req), 50]];
@@ -121,13 +123,13 @@ function saveImage(buf) {
   const ext = imageType(buf);
   if (!ext) bad('not_an_image', 'Upload a PNG, JPEG or WebP image.');
   const name = crypto.randomBytes(16).toString('hex') + '.' + ext;
-  fs.writeFileSync(path.join(UPLOADS, name), buf);
+  fs.writeFileSync(path.join(UPLOADS, name), buf); cloud.save(path.join(UPLOADS, name), buf);
   return '/uploads/' + name;
 }
 function removeUpload(url) {
   if (!url || !url.startsWith('/uploads/')) return;
   const f = path.join(UPLOADS, path.basename(url));
-  fs.rm(f, { force: true }, () => {});
+  fs.rm(f, { force: true }, () => {}); cloud.remove(f);
 }
 
 const sessionToken = req => /(?:^|;\s*)sid=([a-f0-9]{64})/.exec(req.headers.cookie || '')?.[1] || null;
@@ -1203,10 +1205,10 @@ route('POST', '/api/admin/polls/:id/:action', (ctx) => {
 });
 
 // --- ميدان الحجة (arena) ---
-const arena = require('./arena')({ route, db, tx, need, bad, forbid, notFound, HttpError, L, now, str, int, deviceId, newDevice, ipOf });
+const arena = require('./arena')({ route, db, cloud, tx, need, bad, forbid, notFound, HttpError, L, now, str, int, deviceId, newDevice, ipOf });
 
 // --- Storage buckets: recordings, evidence, documents, reports, certificates ---
-const storage = require('./storage')({ route, db, tx, need, needSuper, bad, forbid, notFound, HttpError, L, now, str, int, csv, arena, DATA, UPLOADS });
+const storage = require('./storage')({ route, db, cloud, tx, need, needSuper, bad, forbid, notFound, HttpError, L, now, str, int, csv, arena, DATA, UPLOADS });
 
 // --- Settings & audit ---
 const SETTING_KEYS = ['club_name_en', 'club_name_ar', 'president_name', 'president_name_en', 'cancel_cutoff_hours', 'registration_open', 'reminder_hours'];
@@ -1286,6 +1288,14 @@ function sendReminders() {
   }
 }
 
+// On Vercel nothing runs between visits, so the regular jobs run with a visit, at most every 10 minutes.
+let lastJobs = 0;
+function jobs() {
+  if (Date.now() - lastJobs < 600e3) return;
+  lastJobs = Date.now();
+  try { sendReminders(); db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now()); storage.sweep(); cloud.tidy(); } catch (e) { console.error(e); }
+}
+
 // ---------- static files ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.md': 'text/plain; charset=utf-8', '.woff2': 'font/woff2' };
@@ -1310,6 +1320,7 @@ function serveStatic(req, res, pathname) {
       break;
     }
   }
+  if (cloud.on && file && pathname.startsWith('/uploads/')) { try { cloud.pull(file); } catch (e) { console.error(e); } }
   if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
   const ext = path.extname(file);
   const type = MIME[ext] || (pathname.startsWith('/_blob/') ? 'image/png' : 'application/octet-stream');
@@ -1344,6 +1355,7 @@ async function handle(req, res) {
     if (!r) throw new HttpError(404, 'not_found');
     const params = {}; const m = r.re.exec(url.pathname); r.keys.forEach((k, i) => params[k] = decodeURIComponent(m[i + 1]));
     const ctx = { req, res, params, query: url.searchParams, user: currentUser(req), body: {} };
+    if (cloud.on) jobs();
     if (r.opts.stream) return await r.handler(ctx);
     if (r.opts.raw) ctx.raw = await readBody(req, r.opts.limit || MAX_IMAGE);
     else if (req.method !== 'GET') {
@@ -1379,5 +1391,7 @@ if (require.main === module) {
   setInterval(sendReminders, 10 * 60 * 1000).unref();
   setInterval(() => db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now()), 3600e3).unref();
 }
+
+if (cloud.on && !db.ready) { db.prepare("INSERT INTO settings (key, value) VALUES ('server_build', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(db.build); db.ready = true; }
 
 module.exports = { handle, db, sendReminders };

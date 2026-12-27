@@ -27,11 +27,11 @@ const LINK_MS = 5 * 60e3, MEDIA_MS = 2 * 3600e3;   // signed links: 5 minutes, o
 const UNFINISHED_MS = 24 * 3600e3, TRASH_DAYS = 30;
 const MEMBER_QUOTA = 3 * GB, KEEP_FREE = 2 * GB;
 
-module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid, notFound, HttpError, L, now, str, int, csv, arena, DATA, UPLOADS }) {
+module.exports = function storage({ route, db, cloud, tx, need, needSuper, bad, forbid, notFound, HttpError, L, now, str, int, csv, arena, DATA, UPLOADS }) {
   const ROOT = path.join(DATA, 'storage'), INCOMING = path.join(ROOT, '.incoming');
   for (const d of [ROOT, INCOMING, ...Object.keys(BUCKETS).map(b => path.join(ROOT, b))]) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
 
-  db.exec(`
+  if (!db.ready) db.exec(`
   CREATE TABLE IF NOT EXISTS storage_files (
     id TEXT PRIMARY KEY, bucket TEXT NOT NULL, folder TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
     kind TEXT NOT NULL CHECK (kind IN ('original','generated')), scope TEXT NOT NULL CHECK (scope IN ('meeting','tournament','member','club')),
@@ -59,6 +59,10 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
 
   // ---------- signed links ----------
   const SECRET_FILE = path.join(ROOT, '.secret');
+  if (cloud.on && !fs.existsSync(SECRET_FILE)) { // one secret for every copy of the server
+    db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('storage_secret', ?)").run(crypto.randomBytes(32).toString('hex'));
+    fs.writeFileSync(SECRET_FILE, db.prepare("SELECT value FROM settings WHERE key = 'storage_secret'").get().value, { mode: 0o600 });
+  }
   if (!fs.existsSync(SECRET_FILE)) fs.writeFileSync(SECRET_FILE, crypto.randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' });
   const secret = fs.readFileSync(SECRET_FILE, 'utf8');
   const sign = (id, uid, exp, dl) => crypto.createHmac('sha256', secret).update(`${id}|${uid}|${exp}|${dl}`).digest('hex');
@@ -174,11 +178,11 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
   const canObject = (u, f) => RECORDS.includes(f.bucket) && !f.consent_withdrawn_at && !!roleIn(f.meeting_id, u.id);
 
   // Probing for other people's files is recorded, at most 20 times per person per 10 minutes.
-  const denials = new Map();
+  const denials = cloud.map('denials');
   function denied(u, f, what) {
     const d = denials.get(u.id), w = d && Date.now() - d.at < 600e3 ? d : { n: 0, at: Date.now() };
-    denials.set(u.id, w);
-    if (++w.n <= 20) log(u, 'denied', f, { what });
+    w.n++; denials.set(u.id, w);
+    if (w.n <= 20) log(u, 'denied', f, { what });
     forbid();
   }
   function fileFor(ctx, allowed, what) {
@@ -231,14 +235,17 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
     fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
     if (fs.existsSync(to)) throw new Error('storage path taken: ' + f.path);
     fs.renameSync(from, to); fs.chmodSync(to, 0o400);
+    cloud.move(from, to);
   }
-  function room(size) { const s = fs.statfsSync(ROOT); if (s.bavail * s.bsize - size < KEEP_FREE) throw new HttpError(507, 'storage_full'); }
+  function room(size) {
+    if (cloud.on) { if (cloud.free() < size) throw new HttpError(507, 'storage_full'); return; }
+    const s = fs.statfsSync(ROOT); if (s.bavail * s.bsize - size < KEEP_FREE) throw new HttpError(507, 'storage_full'); }
 
   // ---------- uploading, in pieces so an interrupted upload continues where it stopped ----------
   // Names are shown to people: no paths, control characters or direction tricks that disguise the extension.
   const cleanName = v => { const s = str(v, 400, 'name', { required: true }).replace(/[\u0000-\u001f\u007f‎‏‪-‮⁦-⁩]/g, '').split(/[\\/]/).pop().trim(); if (!s || s.startsWith('.')) bad('invalid_name'); return s; };
   const progress = f => ({ id: f.id, status: f.status, size: f.size, offset: f.status === 'uploading' ? Math.max(0, sizeOf(temp(f))) : f.size, chunk: CHUNK });
-  const fail = f => { db.prepare("UPDATE storage_files SET status = 'failed' WHERE id = ? AND status = 'uploading'").run(f.id); fs.rmSync(temp(f), { force: true }); };
+  const fail = f => { db.prepare("UPDATE storage_files SET status = 'failed' WHERE id = ? AND status = 'uploading'").run(f.id); fs.rmSync(temp(f), { force: true }); cloud.remove(temp(f)); };
 
   route('POST', '/api/storage/uploads', (ctx) => {
     const u = need(ctx), b = ctx.body, bucket = b.bucket;
@@ -258,12 +265,12 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
     if (name.length > 150) name = name.slice(0, 140) + '.' + ext;
     const size = int(b.size, 'size', 0, 1e12);
     if (!size) bad('file_empty');
-    if (size > B.max) throw new HttpError(413, 'file_too_large');
+    if (size > B.max || (cloud.on && size > cloud.MAX_FILE)) throw new HttpError(413, 'file_too_large');
     if (B.consent && b.consent !== true) bad('consent_required');
     const folder = folderOf(t, 'original', u), fingerprint = str(b.fingerprint, 200, 'fingerprint');
     // The same file again after an interruption: carry on with it instead of starting a second copy.
     const old = fingerprint && db.prepare("SELECT * FROM storage_files WHERE uploader_id = ? AND folder = ? AND name = ? AND size = ? AND fingerprint = ? AND status = 'uploading'").get(u.id, folder, name, size, fingerprint);
-    if (old) return progress(old);
+    if (old) { if (cloud.on) fresh(old); return progress(old); }
     const mine = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS total, COALESCE(SUM(status = 'uploading'), 0) AS open FROM storage_files WHERE uploader_id = ? AND status IN ('uploading','ready','deleted')").get(u.id);
     if (mine.open >= 5) bad('too_many_uploads');
     if (!L.isAdmin(u) && (mine.total + size > MEMBER_QUOTA || mine.n >= 300)) bad('storage_quota');
@@ -274,7 +281,9 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
     insert(f);
     return progress(f);
   });
-  const mineUpload = (ctx) => { const u = need(ctx), f = get(ctx.params.id); if (!f || f.uploader_id !== u.id || !['uploading', 'ready'].includes(f.status)) notFound(); return { u, f }; };
+  const mineUpload = (ctx) => { const u = need(ctx), f = get(ctx.params.id); if (!f || f.uploader_id !== u.id || !['uploading', 'ready'].includes(f.status)) notFound(); if (cloud.on && f.status === 'uploading') fresh(f); return { u, f }; };
+  // The last piece may have gone to another copy of the server.
+  const fresh = f => { cloud.pullFresh(temp(f)); if (!fs.existsSync(temp(f))) fs.writeFileSync(temp(f), '', { mode: 0o600 }); };
   route('GET', '/api/storage/uploads/:id', (ctx) => progress(mineUpload(ctx).f));
   route('DELETE', '/api/storage/uploads/:id', (ctx) => { const { f } = mineUpload(ctx); if (f.status !== 'uploading' || busy.has(f.id)) bad('upload_busy'); fail(f); return { ok: true }; });
 
@@ -291,7 +300,7 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
       if (have < 0) { fail(f); bad('upload_lost'); }
       if (int(ctx.query.get('offset'), 'offset', 0, 1e12) !== have) throw new HttpError(409, 'wrong_offset');
       if (have + ctx.raw.length > f.size) bad('wrong_size');
-      fs.appendFileSync(temp(f), ctx.raw);
+      fs.appendFileSync(temp(f), ctx.raw); cloud.append(temp(f), ctx.raw);
       if (have + ctx.raw.length < f.size) return progress(f);
       return await finish(u, f);
     } finally { busy.delete(f.id); }
@@ -310,7 +319,7 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
         log(u, 'upload', f, { size: f.size, sha256: sum, subject: f.subject_id || undefined, consent: f.consent_at ? true : undefined });
         if (f.bucket === 'certificates' && f.subject_id) L.notify(db, f.subject_id, 'award', 'A new certificate was added to your profile.', 'أُضيفت شهادة جديدة إلى ملفك.', '#/profile');
       })();
-    } catch (e) { fs.rmSync(disk(f), { force: true }); throw e; }
+    } catch (e) { fs.rmSync(disk(f), { force: true }); cloud.remove(disk(f)); throw e; }
     return progress(get(f.id));
   }
 
@@ -356,8 +365,8 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
     room(body.length);
     const id = crypto.randomUUID(), f = Object.assign(t, { id, folder, path: `${folder}/${id}.csv`, kind: 'generated', name: t.meeting_id ? `results-${meetingOf(t).date}.csv` : `results-tournament-${t.tournament_id}.csv`, ext: 'csv', size: body.length, sha256: sum, status: 'ready', uploader_id: u.id, created_at: now(), completed_at: now() });
     fs.writeFileSync(temp(f), body, { mode: 0o600, flag: 'wx' });
-    place(temp(f), f);
-    try { tx(() => { insert(f); log(u, 'generate', f, { sha256: sum }); })(); } catch (e) { fs.rmSync(disk(f), { force: true }); throw e; }
+    cloud.save(temp(f), body); place(temp(f), f);
+    try { tx(() => { insert(f); log(u, 'generate', f, { sha256: sum }); })(); } catch (e) { fs.rmSync(disk(f), { force: true }); cloud.remove(disk(f)); throw e; }
     return out(u, get(id));
   });
 
@@ -383,6 +392,7 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
       if (Number(exp) < Date.now()) return stop(403, 'link_expired');
       if (!user || String(user.id) !== uid || !canRead(user, f)) return stop(403, 'forbidden');
     }
+    cloud.pull(disk(f));
     if (sizeOf(disk(f)) !== f.size) { console.error('storage: missing or damaged file', f.path); return stop(410, 'file_damaged'); }
     const inline = !dl && (media(f) || PICS.includes(f.ext));
     const h = { 'Content-Type': MIME[f.ext] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Cache-Control': m[1] === 'public' ? 'public, max-age=300' : 'private, no-store',
@@ -441,7 +451,7 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
     if (ctx.body.confirm !== true) bad('missing_confirm');
     if (purgeFrom(f) > now()) bad('too_early_to_purge');
     tx(() => { db.prepare("UPDATE storage_files SET status = 'purged' WHERE id = ?").run(f.id); log(u, 'purge', f, { sha256: f.sha256 }); })();
-    fs.rmSync(disk(f), { force: true });
+    fs.rmSync(disk(f), { force: true }); cloud.remove(disk(f));
     return { ok: true };
   });
 
@@ -449,10 +459,11 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
   route('GET', '/api/admin/storage', (ctx) => {
     const u = needSuper(ctx);
     const n = new Map(db.prepare("SELECT bucket, COUNT(*) AS files, SUM(size) AS bytes FROM storage_files WHERE status = 'ready' GROUP BY bucket").all().map(r => [r.bucket, r]));
-    const s = fs.statfsSync(ROOT);
-    return { free: s.bavail * s.bsize, buckets: Object.entries(BUCKETS).map(([k, B]) => ({ bucket: k, public: !!B.public, files: n.get(k)?.files || 0, bytes: n.get(k)?.bytes || 0 })),
+    const s = cloud.on || fs.statfsSync(ROOT);
+    return { free: cloud.on ? cloud.free() : s.bavail * s.bsize, buckets: Object.entries(BUCKETS).map(([k, B]) => ({ bucket: k, public: !!B.public, files: n.get(k)?.files || 0, bytes: n.get(k)?.bytes || 0 })),
       bin: db.prepare("SELECT * FROM storage_files WHERE status = 'deleted' ORDER BY deleted_at DESC").all().map(f => Object.assign(out(u, f), { deleted_at: f.deleted_at, purgeable: purgeFrom(f) <= now() })) };
   });
+  const list = dir => cloud.on ? cloud.list(dir).filter(p => !p.split('/').some(x => x.startsWith('.'))) : walk(dir);
   const walk = (dir, base = dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => e.name.startsWith('.') ? [] : e.isDirectory() ? walk(path.join(dir, e.name), base) : [path.relative(base, path.join(dir, e.name)).split(path.sep).join('/')]);
   let checking = false;
   route('POST', '/api/admin/storage/check', async (ctx) => { // reads everything, changes nothing
@@ -463,6 +474,7 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
       const rows = db.prepare("SELECT * FROM storage_files WHERE status IN ('ready','deleted')").all(), issues = [], add = (type, f) => issues.push({ type, id: f.id, bucket: f.bucket, name: f.name, path: f.path });
       const seen = new Map();
       for (const f of rows) {
+        cloud.pullFresh(disk(f));
         const size = sizeOf(disk(f));
         if (size < 0) add('missing', f);
         else if (size !== f.size || await hashFile(disk(f)) !== f.sha256) add('corrupted', f);
@@ -474,9 +486,9 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
       }
       // Files nobody has a record of. Read again here, in case something arrived during the check.
       const known = new Set(db.prepare("SELECT path FROM storage_files WHERE status IN ('ready','deleted')").all().map(r => r.path));
-      for (const p of walk(ROOT)) if (!known.has(p)) issues.push({ type: 'unrecorded', path: p, name: path.basename(p), bucket: p.split('/')[0] });
+      for (const p of list(ROOT)) if (!known.has(p)) issues.push({ type: 'unrecorded', path: p, name: path.basename(p), bucket: p.split('/')[0] });
       const pics = new Set([...db.prepare('SELECT avatar AS f FROM users WHERE avatar IS NOT NULL').all(), ...db.prepare('SELECT file AS f FROM photos').all()].map(r => path.basename(r.f)));
-      const have = new Set(walk(UPLOADS));
+      const have = new Set(list(UPLOADS));
       for (const p of pics) if (!have.has(p)) issues.push({ type: 'missing', path: 'uploads/' + p, name: p, bucket: 'uploads' });
       for (const p of have) if (!pics.has(p)) issues.push({ type: 'unrecorded', path: 'uploads/' + p, name: p, bucket: 'uploads' });
       L.audit(db, u.id, 'storage.check', 'storage', { files: rows.length, issues: issues.length });
@@ -488,9 +500,10 @@ module.exports = function storage({ route, db, tx, need, needSuper, bad, forbid,
   function sweep() {
     for (const f of db.prepare("SELECT * FROM storage_files WHERE status = 'uploading' AND created_at < ?").all(new Date(Date.now() - UNFINISHED_MS).toISOString())) if (!busy.has(f.id)) fail(f);
     const open = new Set(db.prepare("SELECT id FROM storage_files WHERE status = 'uploading'").all().map(r => r.id));
+    if (cloud.on) for (const n of cloud.list(INCOMING)) if (!open.has(n)) cloud.remove(path.join(INCOMING, n));
     for (const n of fs.readdirSync(INCOMING)) if (!open.has(n)) fs.rmSync(path.join(INCOMING, n), { force: true });
   }
-  sweep(); setInterval(sweep, 3600e3).unref();
+  if (!cloud.on) { sweep(); setInterval(sweep, 3600e3).unref(); }
 
   return { serve, sweep, BUCKETS };
 };

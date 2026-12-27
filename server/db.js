@@ -303,8 +303,21 @@ const SETTINGS = {
 
 function open(file) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const db = new DatabaseSync(file);
-  db.exec('PRAGMA journal_mode = WAL;');
+  const { CLOUD } = require('./cloud');
+  let db;
+  if (CLOUD) {
+    const { TursoDatabase } = require('./turso');
+    db = new TursoDatabase(process.env.TURSO_DATABASE_URL, process.env.TURSO_AUTH_TOKEN || '');
+    // Preparing the tables takes many trips over the network, so it is done once per version of the server's code.
+    const h = require('node:crypto').createHash('sha256');
+    for (const f of fs.readdirSync(__dirname).filter(f => f.endsWith('.js')).sort()) h.update(fs.readFileSync(path.join(__dirname, f)));
+    db.build = h.digest('hex');
+    try { db.ready = db.prepare("SELECT value FROM settings WHERE key = 'server_build'").get()?.value === db.build; } catch (e) { if (!/no such table/.test(e.message)) throw e; }
+    if (db.ready) return db;
+  } else {
+    db = new DatabaseSync(file);
+    db.exec('PRAGMA journal_mode = WAL;');
+  }
   db.exec(SCHEMA);
   const has = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col);
   // verified: an admin has checked who took this place. Booking is instant; opening private files still waits for this.
