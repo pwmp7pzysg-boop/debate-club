@@ -5,7 +5,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // Supabase (Postgres) address. POSTGRES_URL is the name Vercel's own Supabase link uses.
-const CLOUD = process.env.SUPABASE_DB_URL || process.env.POSTGRES_URL || '';
+// A pasted value may carry its name, quotes or spaces along; only the address itself is used.
+const given = process.env.SUPABASE_DB_URL || process.env.POSTGRES_URL || '';
+const CLOUD = /postgres(?:ql)?:\/\/[^\s'"]+/.exec(given)?.[0] || given;
 const PART = 512 * 1024, MAX_FILE = 20 * 1024 * 1024, MAX_ALL = 300 * 1024 * 1024;
 
 module.exports = function cloud(db, DATA) {
