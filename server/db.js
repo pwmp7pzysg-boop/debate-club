@@ -144,6 +144,17 @@ CREATE TABLE IF NOT EXISTS user_awards (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_award_per_occasion ON user_awards(user_id, award_id, IFNULL(meeting_id, 0));
 
+-- Electronic certificates. The names are kept as they were on the day, so changing a level later changes no certificate.
+CREATE TABLE IF NOT EXISTS certificates (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  kind TEXT NOT NULL CHECK (kind IN ('level','track')),
+  title_en TEXT NOT NULL, title_ar TEXT NOT NULL, tier INTEGER NOT NULL,
+  name TEXT NOT NULL, signer TEXT NOT NULL, code TEXT NOT NULL UNIQUE,
+  issued_by INTEGER REFERENCES users(id), issued_at TEXT NOT NULL, revoked_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_certificate_each ON certificates(user_id, kind, title_ar) WHERE revoked_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, text_en TEXT NOT NULL, text_ar TEXT NOT NULL, link TEXT,
@@ -299,6 +310,9 @@ function open(file) {
   // verified: an admin has checked who took this place. Booking is instant; opening private files still waits for this.
   if (!has('bookings', 'verified')) db.exec("ALTER TABLE bookings ADD COLUMN verified INTEGER NOT NULL DEFAULT 0; UPDATE bookings SET verified = 1 WHERE status IN ('confirmed','completed')");
   if (!has('meetings', 'acting_booking_id')) db.exec('ALTER TABLE meetings ADD COLUMN acting_booking_id INTEGER');
+  // kind: the three votes every session has (best debater, best rapid debater, best team). Other polls have none.
+  if (!has('polls', 'kind')) db.exec('ALTER TABLE polls ADD COLUMN kind TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS one_poll_per_kind ON polls(meeting_id, kind) WHERE kind IS NOT NULL');
   seed(db);
   transaction(db, () => { newRoles(db); chiefRole(db); })();
   return db;

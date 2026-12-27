@@ -3,7 +3,8 @@ import { locale, api, state, t, L, tx, html, raw, esc, icon, avatar, badge, leve
   toast, modal, confirmBox, act, loading, empty, errorBox, formData, errorText, applyLocale, can } from './core.js';
 import { renderMountain } from './mountain.js';
 import { filesPanel } from './files.js';
-import { sessionWidget, intent, dateBox, roleTool, toolCard, teamPill } from './session.js';
+import { certCards, wireCerts } from './cert.js';
+import { sessionWidget, intent, dateBox, roleTool, toolCard, teamPill, poster, artCards } from './session.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -17,7 +18,7 @@ export async function authPage(el, mode) {
   const ref = new URLSearchParams(location.hash.split('?')[1] || '').get('ref') || '';
   const title = mode === 'setup' ? t('auth.setup_title') : mode === 'register' ? t('auth.join_title') : t('auth.login_title');
   mount(el, html`<div class="auth">
-    <div class="auth-brand"><img src="/_blob/38eb2fcc9b7da301b5838fcb67aa5538" alt=""><h1>${L(s.club.en, s.club.ar)}</h1><p>${t('tagline')}</p></div>
+    ${poster('', 'small')}
     <form class="card auth-card" novalidate>
       ${joinOpen ? html`<nav class="tabs" aria-label="${t('auth.login_title')}">
         <a href="#/login" class="${mode === 'login' ? 'on' : ''}" ${mode === 'login' ? raw('aria-current="page"') : ''}>${t('auth.login_title')}</a>
@@ -56,10 +57,10 @@ export async function authPage(el, mode) {
 // ======================= Home =======================
 export async function homePage(el) {
   const first = state.me.name.trim().split(/\s+/)[0];
-  mount(el, html`<div class="narrow"><header class="welcome"><h1>${t('home.hello', { name: first })}</h1><p>${t('motto')}</p></header>
+  mount(el, html`${poster(html`<p class="poster-hi">${t('home.hello', { name: first })}</p>`, 'small')}<div class="home-g">
     <div id="board"></div>
-    <nav class="shortcuts" aria-label="${t('nav.quick')}"><a href="#/profile">${icon('ticket')}${t('home.my_bookings')}</a><a href="#/timer">${icon('timer')}${t('nav.timer')}</a><a href="/session.html">${icon('book')}${t('nav.guide')}</a></nav>
-    <div id="news"></div></div>`);
+    <div id="news"></div></div>
+    <h2 class="ruled">${t('nav.quick')}</h2>${artCards([['/session.html', 'talk', t('nav.guide'), t('tools.guide_d'), t('go.guide')], ['#/timer', 'mic', t('nav.timer'), t('tools.timer_d'), t('go.timer')], ['#/profile', 'trophy', t('home.my_bookings'), t('home.mine_d'), t('go.profile')]])}`);
   const board = sessionWidget($('#board', el), { mode: 'home' });
   // Announcements of the last month, two at most; the rest are under Activity.
   api('/feed?kind=announcement').then(list => {
@@ -87,6 +88,7 @@ export async function toolsPage(el) {
   const card = (href, ic, title, sub) => yours && yours[0] === href ? '' : toolCard([href, ic, title, sub]);
   mount(el, html`<header class="page-h"><h1>${t('nav.tools')}</h1></header>
     ${yours ? toolCard(yours, html`${t('tools.your_role', { role: tx(mine.my) })} · ${fmtDate(mine.date, { weekday: 'long', day: 'numeric', month: 'long' })}`) : ''}
+    ${can('voting') || [...coming, ...held].some(m => m.can_count_votes) ? toolCard(['#/voting', 'calendar', t('vb.title'), t('vb.card')], t('vb.lead')) : ''}
     <div class="tools">
       ${card('#/timer', 'timer', t('nav.timer'), t('tools.timer_d'))}
       ${card(next ? '#/vote/' + next.id : '#/sessions', 'vote', t('vote.title'), next ? t('tools.vote_d') : t('tools.vote_none'))}
@@ -142,14 +144,15 @@ export async function activityPage(el) {
 const THEMES = ['brand', 'navy', 'accent', 'gold', 'rose', 'forest'];
 
 let profTab = { id: 0, tab: 'awards' }; // the open tab survives a refresh of the same profile, e.g. after editing it
-export async function profilePage(el, id) {
+export async function profilePage(el, id, tab) {
   const own = !id || Number(id) === state.me.id;
   id = own ? state.me.id : Number(id);
   mount(el, loading());
   const [p, awards] = await Promise.all([api('/members/' + id), api('/awards?user=' + id)]);
   const earned = awards.filter(a => a.earned), locked = awards.filter(a => !a.earned), M = p.mountain;
   const files = own || can('members');
-  const tabs = [...(p.limited ? [] : [['awards', 'prof.awards'], ['record', 'prof.record'], ['roles', 'prof.past_roles']]), ...(files ? [['files', 'prof.docs']] : [])];
+  const tabs = [...(p.limited ? [] : [['awards', 'prof.awards'], ['certs', 'cert.title'], ['record', 'prof.record'], ['roles', 'prof.past_roles']]), ...(files ? [['files', 'prof.docs']] : [])];
+  if (tabs.some(x => x[0] === tab)) profTab = { id, tab };
   if (tabs.length && (profTab.id !== id || !tabs.some(x => x[0] === profTab.tab))) profTab = { id, tab: tabs[0][0] };
   const next = M.levels[M.index + 1], onlyYou = html`<span class="private">${icon('lock')}${t('prof.private')}</span>`;
   const panel = (k, body) => html`<div class="p-panel" role="tabpanel" id="pp-${k}" aria-labelledby="pt-${k}" hidden>${body}</div>`;
@@ -163,23 +166,26 @@ export async function profilePage(el, id) {
     ${p.limited ? '' : html`<dl class="pstats"><div><dt>${t('prof.sessions')}</dt><dd>${num(p.counts.meetings)}</dd></div><div><dt>${t('prof.debates')}</dt><dd>${num(p.counts.speaker)}</dd></div><div><dt>${t('prof.achievements')}</dt><dd>${num(p.awards.length)}</dd></div></dl>`}
   </section>
   ${p.limited ? html`<p class="note">${icon('lock')}<span>${t('prof.limited')}</span></p>` : ''}
-  ${own ? html`<div id="nextup"></div>` : ''}
+  <div class="p-cols"><div>${own ? html`<div id="nextup"></div>` : ''}
   <section class="card journey"><div class="h-row"><h2>${t('nav.mountain')}</h2><span class="muted">${num(p.points)} ${t('pts')}</span></div>
     <p><b>${tx(p.level)}</b> <span class="muted">— ${next ? t('home.to_next', { n: num(M.to_next), level: tx(next) }) : t('home.top')}</span></p>
     <div class="progress" role="img" aria-label="${Math.round(M.progress * 100)}%" style="--p:${next ? Math.round(M.progress * 100) : 100}%"><span></span></div>
     <ol class="jsteps">${M.levels.map((l, i) => html`<li class="${l.reached ? 'done' : ''} ${i === M.index ? 'cur' : ''}"><span>${tx(l)}</span></li>`)}</ol>
-    <details id="mtnBox"><summary>${t('mtn.show')}</summary><div id="profMtn"></div><p><a class="linkish" href="#/mountain">${t('mtn.club')}</a></p></details></section>
+    <details id="mtnBox"><summary>${t('mtn.show')}</summary><div id="profMtn"></div><p><a class="linkish" href="#/mountain">${t('mtn.club')}</a></p></details></section></div>
   ${tabs.length ? html`<section class="card"><div class="tabs p-tabs" role="tablist" aria-label="${p.name}">${tabs.map(([k, l]) => html`<button role="tab" id="pt-${k}" aria-controls="pp-${k}" data-tab="${k}">${t(l)}</button>`)}</div>
   ${p.limited ? '' : html`${panel('awards', html`
     ${earned.length ? html`<div class="p-grid">${earned.map(a => html`<figure>${badge(a, { size: 60 })}<figcaption>${tx(a)}${a.times > 1 ? html` <small>×${num(a.times)}</small>` : ''}</figcaption></figure>`)}</div>` : empty(own ? t('prof.no_awards_own') : t('prof.no_awards'))}
     ${own && locked.length ? html`<details><summary class="linkish">${t('awards.locked')} (${num(locked.length)})</summary><div class="p-grid ph-body">${locked.map(a => html`<figure>${badge(a, { locked: true, size: 48 })}<figcaption>${tx(a)}<small>${tx(a, 'desc')}</small></figcaption></figure>`)}</div></details>` : ''}
     ${own ? html`<p><a class="linkish" href="#/awards">${t('awards.see_all')}</a></p>` : ''}`)}
+  ${panel('certs', html`${p.certificates.length ? certCards(p.certificates) : empty(t(own ? 'cert.none_own' : 'cert.none'))}
+    ${can('awards') ? html`<p><a class="btn ghost" href="#/admin/certificates/${id}">${icon('plus')}${t('cert.issue')}</a></p>` : ''}`)}
   ${panel('record', html`${p.history.length ? html`<ul class="timeline">${p.history.map(h => html`<li><div><b>${L(h.title_en, h.title_ar)}</b><p class="muted">${tx(h)} · ${fmtDate(h.date)}</p></div><a class="btn ghost sm" href="#/history/${h.meeting_id}">${t('meet.details')}</a></li>`)}</ul>` : empty(own ? t('prof.no_history_own') : t('prof.no_history'), own ? html`<a class="btn primary" href="#/sessions">${t('home.book')}</a>` : '')}
     ${own ? html`<details id="ptsHist"><summary class="linkish">${t('prof.points_history')} &nbsp; ${onlyYou}</summary><div class="ph-body">${loading()}</div></details>` : ''}`)}
   ${panel('roles', byRole.length ? html`<ul class="timeline">${byRole.map(r => html`<li><div><b>${r.name}</b><p class="muted">${t('prof.last_time')} ${fmtDate(r.last)}</p></div><span class="pill">${t('prof.times', { n: num(r.n) })}</span></li>`)}</ul>` : empty(t('prof.no_history')))}`}
-  ${files ? panel('files', html`<p>${own ? onlyYou : ''}</p><div id="files"></div>`) : ''}</section>` : ''}</div>`);
+  ${files ? panel('files', html`<p>${own ? onlyYou : ''}</p><div id="files"></div>`) : ''}</section>` : ''}</div></div>`);
   $('#mtnBox', el).addEventListener('toggle', e => { if (e.target.open && !$('svg', $('#profMtn', el))) renderMountain($('#profMtn', el), { levels: M.levels, index: M.index, progress: M.progress,
     climbers: [{ id: p.id, name: p.name, avatar: p.avatar, theme: p.theme, points: p.points, index: M.index, progress: M.progress, me: true }] }); });
+  if (!p.limited) wireCerts(el, p.certificates, { save: own || can('awards') });
   if (files) filesPanel($('#files', el), { memberId: id }, { title: t('files.mine') });
 
   const show = (k, focus) => {

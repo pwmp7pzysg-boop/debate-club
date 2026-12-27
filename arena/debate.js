@@ -4,17 +4,17 @@ import { html, raw, icon, S, api, loadMotions, settings, saveSettings, tokenFor,
 import { pickMotion } from './motions.js';
 import { bell, fanfare, confetti, audio } from '/app/fx.js';
 
-const CONFETTI = ['#062b4d', '#015b9a', '#da8d67', '#f6c9ae', '#ffffff', '#8cc0ec'];
+const CONFETTI = ['#0a2e5d', '#0f4c92', '#b5491f', '#f4b42b', '#fdeed6', '#a9c9ee'];
 
 // ---------- formats ----------
 const sp = (side, label, sec) => ({ side, label, sec });
 export const FORMATS = {
-  club: { name: 'نظام النادي', hint: '6 متحدثين وكلمتا ختام', list: () => [
-    sp('prep', 'وقت التحضير', 300),
+  club: { name: 'نظام النادي', hint: '6 متحدثين وردّان', list: () => [
+    sp('prep', 'وقت التشاور', 600),
     sp('prop', 'المتحدث الأول — الموالاة', 180), sp('opp', 'المتحدث الأول — المعارضة', 180),
     sp('prop', 'المتحدث الثاني — الموالاة', 180), sp('opp', 'المتحدث الثاني — المعارضة', 180),
     sp('prop', 'المتحدث الثالث — الموالاة', 180), sp('opp', 'المتحدث الثالث — المعارضة', 180),
-    sp('opp', 'كلمة الختام — المعارضة', 240), sp('prop', 'كلمة الختام — الموالاة', 240)] },
+    sp('opp', 'رد المعارضة', 90), sp('prop', 'رد الموالاة', 90)] },
   duo: { name: 'مناظرة ثنائية', hint: 'متحدث لكل فريق مع رد', list: () => [
     sp('prep', 'وقت التحضير', 180), sp('prop', 'الافتتاح — الموالاة', 240), sp('opp', 'الافتتاح — المعارضة', 240),
     sp('prop', 'الرد — الموالاة', 120), sp('opp', 'الرد — المعارضة', 120)] },

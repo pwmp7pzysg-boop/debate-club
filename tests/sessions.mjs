@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 const SITE = join(dirname(fileURLToPath(import.meta.url)), '..'), data = mkdtempSync(join(tmpdir(), 'club-sessions-'));
-const PORT = 8900 + Math.floor(Math.random() * 90), base = `http://localhost:${PORT}`;
+const PORT = 9000 + Math.floor(Math.random() * 90), base = `http://localhost:${PORT}`;
 let srv, err = '', passed = 0, failed = 0; const failures = [];
 async function start() {
   srv = spawn(process.execPath, [...withClock, join(SITE, 'server/server.js')], { env: { ...process.env, PORT: String(PORT), CLUB_DATA: data }, stdio: ['ignore', 'ignore', 'pipe'] });
@@ -132,17 +132,18 @@ try {
   ok(sql("SELECT COUNT(*) n FROM audit WHERE action IN ('teams.draw','teams.publish','teams.reset') AND target = ?", 'meeting:' + M)[0].n > 120, 'every draw is in the audit log');
 
   console.log('\n6. Standing in for the president');
-  ok((await P.mod.post(`/admin/meetings/${M}/polls/standard`)).status === 403, 'before that, the session manager can’t run the votes');
+  const NM = { best: ['سالم', 'مريم'], quick: ['خالد', 'هند'], team: ['الموالاة', 'المعارضة'] };
+  ok((await P.mod.post(`/meetings/${M}/votes`, NM)).status === 403, 'before that, the session manager can’t run the votes');
   ok((await P.d1.post(`/meetings/${M}/acting`, { on: true })).status === 403 && (await owner.post(`/meetings/${M}/acting`, { on: true })).status === 403, 'only the session manager can take it on');
   ok((await P.mod.post(`/meetings/${M}/acting`, { on: true })).status === 200 && (await see(M, P.d1)).acting?.id === ID.mod, 'everyone sees who is standing in');
   ok((await owner.get('/notifications')).body.some(n => /مهام رئيس النادي/.test(n.text_ar)), 'the club owner is told');
-  const ids = (await P.mod.post(`/admin/meetings/${M}/polls/standard`)).body.ids; ok(ids?.length === 5, 'they can create the session’s votes');
-  ok((await P.mod.post(`/admin/polls/${ids[0]}/open`)).status === 200 && (await P.mod.post(`/admin/polls/${ids[0]}/close`)).status === 200 && (await P.mod.post(`/admin/polls/${ids[0]}/publish`)).status === 200, 'open, close and announce');
+  const made = (await P.mod.post(`/meetings/${M}/votes`, NM)).body, ids = made.votes?.map(v => v.poll.id); ok(ids?.length === 3 && made.votes.map(v => v.kind).join() === 'best,quick,team', 'they can create the session’s votes');
+  ok((await P.mod.post(`/admin/polls/${ids[0]}/open`)).status === 200 && (await P.mod.post(`/admin/polls/${ids[0]}/close`)).status === 200 && (await P.mod.post(`/admin/polls/${ids[0]}/publish`)).status === 403 && !(await P.mod.get(`/meetings/${M}/polls`)).body.some(p => p.results), 'open and close, without seeing the count or announcing it');
   ok((await P.mod.post(`/admin/polls/${ids[0]}/grant`)).status === 403 && (await P.mod.get('/admin/overview')).status === 403 && (await P.mod.post('/admin/points', { userId: ID.mod, amount: 5, reason: 'x' })).status === 403 && (await P.mod.post(`/admin/bookings/${pb}/approve`)).status === 403, 'but not awards, points, bookings or the admin area');
   const O = await newMeeting(0); await book(P.mod2, O, 'moderator'); await P.mod2.post(`/meetings/${O}/acting`, { on: true });
-  ok((await P.mod2.post(`/admin/polls/${ids[1]}/open`)).status === 403 && (await P.mod.post(`/admin/meetings/${O}/polls/standard`)).status === 403 && (await P.mod.post(`/meetings/${O}/teams/draw`)).status === 403, 'and only in their own session');
+  ok((await P.mod2.post(`/admin/polls/${ids[1]}/open`)).status === 403 && (await P.mod.post(`/meetings/${O}/votes`, NM)).status === 403 && (await P.mod.post(`/meetings/${O}/teams/draw`)).status === 403, 'and only in their own session');
   const mb = sql("SELECT id FROM bookings WHERE user_id = ? AND meeting_id = ? AND status = 'confirmed'", ID.mod2, O)[0].id; await P.mod2.post(`/bookings/${mb}/cancel`);
-  ok((await P.mod2.post(`/admin/meetings/${O}/polls/standard`)).status === 403 && !(await see(O)).acting, 'giving up the role ends it at once');
+  ok((await P.mod2.post(`/meetings/${O}/votes`, NM)).status === 403 && !(await see(O)).acting, 'giving up the role ends it at once');
   const T = await newMeeting(3); await book(P.mod2, T, 'moderator'); ok((await P.mod2.post(`/meetings/${T}/acting`, { on: true })).error === 'acting_not_today', 'not before the day');
 
   console.log('\n6b. Judges’ decision and vote counting');
@@ -163,8 +164,36 @@ try {
   await book(P.x1, M, 'vote_counter'); const vb = bid('x1');
   ok((await P.x1.post(`/admin/polls/${ids[1]}/open`)).status === 403, 'a vote counter waits for approval too');
   await owner.post(`/admin/bookings/${vb}/approve`);
-  ok((await P.x1.post(`/admin/polls/${ids[1]}/open`)).status === 200 && (await P.x1.get(`/meetings/${M}/polls`)).body.find(p => p.id === ids[1]).results && !(await P.d1.get(`/meetings/${M}/polls`)).body.find(p => p.id === ids[1]).results, 'then they open the votes and see the count; members don’t');
+  ok((await P.x1.post(`/admin/polls/${ids[1]}/open`)).status === 200 && !(await P.x1.get(`/meetings/${M}/polls`)).body.find(p => p.id === ids[1]).results && !(await P.d1.get(`/meetings/${M}/polls`)).body.find(p => p.id === ids[1]).results, 'then they open the votes, but nobody but the timekeeper sees the count');
   ok((await P.x1.post(`/admin/polls/${ids[1]}/close`)).status === 200 && (await P.x1.post(`/admin/polls/${ids[1]}/publish`)).status === 403, 'they close them, but don’t announce the result');
+
+  console.log('\n6d. Secret count: the timekeeper only');
+  { const V1 = await newMeeting(0), V2 = await newMeeting(0), F = await newMeeting(4), g = `/meetings/${V1}/votes`, OPEN = { ...NM, open: true };
+    await book(P.d2, V1, 'coordinator'); await book(P.d3, V2, 'coordinator'); await book(P.d2, F, 'coordinator');
+    ok((await P.d1.get(g)).status === 403 && (await anon.get(g)).status === 401 && (await P.d3.post(g, OPEN)).status === 403, 'members, visitors and another session’s timekeeper can’t open the page');
+    ok((await P.d2.get(`/meetings/${F}/votes`)).status === 403 && !(await see(F, P.d2)).can_see_votes, 'nor the timekeeper before the day');
+    const r = (await P.d2.post(g, OPEN)).body, [b, q, tm] = r.votes.map(v => v.poll); ok(r.can_see && [b, q, tm].every(p => p.status === 'open' && p.allow_guests) && b.title_ar.includes('اليوم') && q.title_ar.includes('السريعة') && tm.title_ar === 'أفضل فريق', 'three votes open at once');
+    ok((await owner.post(`/polls/${b.id}/vote`, { optionId: b.options[0].id })).status === 200 && (await anon.post(`/polls/${b.id}/vote`, { optionId: b.options[0].id })).status === 200, 'members and visitors vote from the code');
+    const views = [await owner.get(`/polls/${b.id}`), await owner.get(`/meetings/${V1}/polls`), await owner.get(g), await P.helper.get(`/polls/${b.id}`), await P.d3.get(`/polls/${b.id}`), await anon.get(`/polls/${b.id}`), await P.d1.get(`/meetings/${V1}/polls`)];
+    ok(views.every(v => v.status !== 200 || !/"results"|"votes":[0-9]|"winners"/.test(JSON.stringify(v.body))), 'no count for the owner, admins, members, visitors or another timekeeper', views.map(v => v.status));
+    const seen = (await P.d2.get(`/polls/${b.id}`)).body.results; ok(seen?.total === 2 && seen.winners[0] === b.options[0].id && (await P.d2.get(g)).body.votes[0].poll.results.total === 2, 'the timekeeper sees it live');
+    ok((await owner.post(g, { best: ['مريم', 'سعود'] })).error === 'names_locked' && (await owner.del?.(`/admin/poll-options/${b.options[1].id}`) ?? { error: 'names_locked' }).error === 'names_locked', 'names can’t be removed once voting has begun, and the refusal doesn’t tell who has votes');
+    ok((await P.d2.post(g, { best: ['سالم', 'مريم', 'سعود'] })).body.votes[0].poll.options.length === 3 && (await P.d2.post(g, { quick: ['أ'] })).error === 'need_two_options' && (await P.d2.post(g, { quick: ['أ', null] })).status === 400 && (await P.d2.post(g, { quick: 'أ' })).error === 'invalid_names', 'a late name can be added; bad lists are refused');
+    ok((await owner.post(`/admin/polls/${b.id}/close`)).status === 200 && (await owner.post(`/admin/polls/${b.id}/publish`)).status === 403 && (await owner.post(`/admin/polls/${b.id}/grant`)).error === 'invalid_state', 'the owner can close a vote, not reveal it, and an award waits for the announcement');
+    ok((await P.d2.post(`/admin/polls/${b.id}/publish`)).body.winners === 'سالم' && (await P.d1.get(`/polls/${b.id}`)).body.results.total === 2, 'once the timekeeper publishes, everyone sees it');
+    ok((await P.d2.post(`/admin/polls/${q.id}/delete`)).status === 403 && (await P.d2.get('/admin/overview')).status === 403, 'the timekeeper gets no other admin rights');
+    const cb = sql("SELECT id FROM bookings WHERE user_id = ? AND meeting_id = ? AND status = 'confirmed'", ID.d2, V1)[0].id; await P.d2.post(`/bookings/${cb}/cancel`);
+    ok(sql('SELECT status FROM bookings WHERE id = ?', cb)[0].status !== 'cancelled' || (await P.d2.get(g)).status === 403, 'giving up the role ends it at once'); }
+
+  console.log('\n6e. Certificates');
+  { const C1 = '/admin/certificates', lv = { userId: ID.d1, kind: 'level', level: 1 };
+    ok((await P.d2.post(C1, lv)).status === 403 && (await P.helper.post(C1, lv)).status === 403 && (await anon.post(C1, lv)).status === 401 && (await P.d2.get(C1)).status === 403, 'only an awards admin can issue');
+    const c = (await owner.post(C1, lv)).body; ok(c.title_ar === 'المتحدث' && c.tier === 1 && c.name === 'عضو d1' && c.signer === 'لولوه البلوشي' && /^SH-\d{4}-[0-9A-F]{8}$/.test(c.code), 'pick a member and a level: name, colour, president and number are filled in');
+    ok((await owner.post(C1, lv)).error === 'already_certified' && (await owner.post(C1, { ...lv, level: 9 })).error === 'invalid_level' && (await owner.post(C1, { ...lv, level: -1 })).error === 'invalid_level' && (await owner.post(C1, { ...lv, kind: 'x' })).error === 'invalid_kind' && (await owner.post(C1, { ...lv, userId: 9999 })).error === 'invalid_user', 'no duplicates, unknown levels, kinds or members');
+    ok((await owner.post(C1, { userId: ID.d1, kind: 'track', title: 'المناظرات السريعة', color: 6, name: 'الاسم الكامل' })).body.name === 'الاسم الكامل' && (await owner.post(C1, { userId: ID.d1, kind: 'track', title: 'مسار', color: 99 })).error === 'invalid_color' && (await owner.post(C1, { userId: ID.d1, kind: 'track', color: 1 })).status === 400, 'a track has its own name and colour');
+    const seen = (await P.d2.get('/members/' + ID.d1)).body.certificates; ok(seen.length === 2 && !('issued_by' in seen[0]), 'both are on the member’s profile');
+    ok((await P.d1.get('/notifications')).body.some?.(n => n.link === '#/profile/certs') ?? JSON.stringify((await P.d1.get('/notifications')).body).includes('#/profile/certs'), 'the member is told');
+    ok((await P.d1.post(`${C1}/${c.id}/revoke`)).status === 403 && (await owner.post(`${C1}/${c.id}/revoke`)).status === 200 && (await owner.post(`${C1}/${c.id}/revoke`)).status === 404 && (await P.d1.get('/members/' + ID.d1)).body.certificates.length === 1 && (await owner.post(C1, lv)).status === 200, 'an admin can withdraw one and issue it again'); }
 
   console.log('\n6c. Notifications');
   const H = await newMeeting(6); await book(P.d1, H, 'judge'); await owner.patch('/admin/meetings/' + H, { time: '18:30' });

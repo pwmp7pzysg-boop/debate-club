@@ -2,6 +2,7 @@
 import { locale, api, state, t, L, tx, html, raw, icon, avatar, badge, num, fmtDate, ago, toast, modal, confirmBox, act, loading, empty, formData, can, esc } from './core.js';
 import { mount } from './pages.js';
 import { filesPanel, storageAdmin } from './files.js';
+import { drawCert, tierColor, TIERS } from './cert.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -16,6 +17,7 @@ const SECTIONS = [
   ['points', 'star', 'points'],
   ['referrals', 'gift', 'points'],
   ['awards', 'award', 'awards'],
+  ['certificates', 'award', 'awards'],
   ['announcements', 'megaphone', 'announcements'],
   ['reports', 'file', 'reports'],
   ['levels', 'mountain', 'super'],
@@ -24,7 +26,7 @@ const SECTIONS = [
   ['audit', 'clipboard', null],
 ];
 // What an admin sees: one overview and six clear areas; each area opens the sections it holds.
-const GROUPS = [['overview', 'chart', ['overview']], ['g_sessions', 'calendar', ['meetings']], ['g_bookings', 'ticket', ['bookings']], ['g_members', 'users', ['members', 'points', 'referrals', 'awards']],
+const GROUPS = [['overview', 'chart', ['overview']], ['g_sessions', 'calendar', ['meetings']], ['g_bookings', 'ticket', ['bookings']], ['g_members', 'users', ['members', 'points', 'referrals', 'awards', 'certificates']],
   ['g_results', 'vote', ['voting', 'reports']], ['g_news', 'megaphone', ['announcements']], ['g_settings', 'settings', ['settings', 'levels', 'files', 'audit']]];
 const allowed = area => area === null || (area === 'super' ? isSuper() : can(area));
 
@@ -39,7 +41,7 @@ export async function adminPage(el, parts) {
     ${tabs}<div id="admBody">${loading()}</div>`);
   const body = $('#admBody', el);
   if (!entry || !allowed(entry[2])) return mount(body, empty(t('err.forbidden')));
-  const fn = { overview, meetings, bookings, voting, members, points, referrals, awards, announcements, reports, levels, files: storageAdmin, settings, audit }[sec];
+  const fn = { overview, meetings, bookings, voting, members, points, referrals, awards, certificates, announcements, reports, levels, files: storageAdmin, settings, audit }[sec];
   await fn(body, parts.slice(1));
 }
 const reload = () => window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -224,22 +226,20 @@ async function voting(el, [mid]) {
         ${['draft', 'open'].includes(p.status) ? html`<button class="icon-btn sm" data-delopt="${o.id}" aria-label="${t('delete')}">${icon('x')}</button>` : ''}</li>`;
     })}</ul>
     ${['draft', 'open'].includes(p.status) ? html`<form class="row add-opt" data-addopt="${p.id}"><select name="userId">${raw(String(opts).replace('>' + esc(t('adm.pick_member')) + '<', '>' + esc(t('vote.add_member')) + '<'))}</select><input name="label" placeholder="${t('vote.or_label')}" maxlength="80"><button class="btn ghost sm">${icon('plus')}</button></form>` : ''}
-    <p class="muted small">${t('vote.total', { n: num(p.results ? p.results.total : 0) })} · ${p.allow_guests ? t('vote.guests_ok') : t('vote.members_only')}${p.award_id ? ' · ' + t('vote.linked_award') : ''}</p>
+    <p class="muted small">${p.results ? t('vote.total', { n: num(p.results.total) }) + ' · ' : ''}${p.allow_guests ? t('vote.guests_ok') : t('vote.members_only')}${p.award_id ? ' · ' + t('vote.linked_award') : ''}</p>
     <div class="row">
       ${p.status === 'draft' || p.status === 'closed' ? html`<button class="btn primary sm" data-pa="open" data-id="${p.id}">${icon('play')}${t('vote.open')}</button>` : ''}
       ${p.status === 'open' ? html`<button class="btn ghost sm" data-pa="close" data-id="${p.id}">${icon('pause')}${t('vote.close')}</button><button class="btn ghost sm" data-copy="${location.origin}/#/poll/${p.id}">${icon('share')}${t('vote.copy_link')}</button>` : ''}
-      ${['open', 'closed'].includes(p.status) ? html`<button class="btn ghost sm" data-pa="publish" data-id="${p.id}">${icon('megaphone')}${t('vote.publish')}</button>` : ''}
-      ${['closed', 'published'].includes(p.status) && p.award_id && can('awards') ? html`<button class="btn ghost sm" data-pa="grant" data-id="${p.id}">${icon('award')}${t('vote.grant')}</button>` : ''}
+      ${p.results && ['open', 'closed'].includes(p.status) ? html`<button class="btn ghost sm" data-pa="publish" data-id="${p.id}">${icon('megaphone')}${t('vote.publish')}</button>` : ''}
+      ${p.status === 'published' && p.award_id && can('awards') ? html`<button class="btn ghost sm" data-pa="grant" data-id="${p.id}">${icon('award')}${t('vote.grant')}</button>` : ''}
       ${p.status === 'draft' || !(p.results && p.results.total) ? html`<button class="btn ghost sm danger" data-pa="delete" data-id="${p.id}">${t('delete')}</button>` : ''}
     </div></article>`;
   mount(el, html`<div class="row between"><label>${t('adm.meeting')} <select id="pickM">${list.map(m => html`<option value="${m.id}" ${String(m.id) === mid ? 'selected' : ''}>${tx(m, 'title')} · ${fmtDate(m.date)}</option>`)}</select></label>
-    <div class="row"><a class="btn primary" href="#/reveal/${mid}">${icon('trophy')}${t('vote.reveal')}</a><a class="btn ghost" href="#/vote/${mid}">${icon('eye')}${t('vote.member_view')}</a></div></div>
+    <div class="row"><a class="btn primary" href="#/voting/${mid}">${icon('calendar')}${t('vb.title')}</a><a class="btn ghost" href="#/vote/${mid}">${icon('eye')}${t('vote.member_view')}</a></div></div>
     <p class="muted">${t('vote.flow')}</p>
-    <div class="row">${polls.length ? '' : html`<button class="btn primary" id="stdPolls">${icon('sparkle')}${t('vote.standard')}</button>`}<button class="btn ghost" id="newPoll">${icon('plus')}${t('vote.new')}</button></div>
+    <div class="row"><button class="btn ghost" id="newPoll">${icon('plus')}${t('vote.new')}</button></div>
     <div class="polls">${polls.map(pollCard)}</div>`);
   $('#pickM', el).onchange = e => location.hash = '#/admin/voting/' + e.target.value;
-  const std = $('#stdPolls', el);
-  if (std) std.onclick = async () => { if (await act(std, () => api(`/admin/meetings/${mid}/polls/standard`, { method: 'POST' }), t('saved'))) reload(); };
   $('#newPoll', el).onclick = () => {
     const md = modal(html`<h2>${t('vote.new')}</h2><form class="stack">
       <label>${t('adm.title_ar')}<input name="title_ar" required maxlength="120"></label><label>${t('adm.title_en')}<input name="title_en" required maxlength="120" dir="ltr"></label>
@@ -408,6 +408,47 @@ async function awards(el) {
     const f = $('form', md.el);
     f.onsubmit = async e => { e.preventDefault(); const d = formData(f); if (await act($('button.primary', f), () => api(`/admin/awards/${a.id}/grant`, { method: 'POST', body: { userId: Number(d.userId), meetingId: d.meetingId ? Number(d.meetingId) : null, note: d.note } }), t('adm.granted'))) { md.close(); reload(); } };
   });
+}
+
+// ---------- Certificates ----------
+// Write the member's name, choose the level: the certificate is drawn as you go and lands on their profile.
+async function certificates(el, parts) {
+  const d = await api('/admin/certificates');
+  let who = d.members.find(m => String(m.id) === parts[0]) || null, pick = who ? who.level : 0, track = '', color = 6, seq = 0;
+  const cert = () => ({ kind: pick === 'track' ? 'track' : 'level', tier: pick === 'track' ? color : pick, title_ar: pick === 'track' ? track || t('cert.track') : d.levels[pick].name_ar, title_en: pick === 'track' ? track || t('cert.track') : d.levels[pick].name_en,
+    name: $('#cName', el)?.value.trim() || who?.name || t('cert.name'), signer: d.signer });
+  mount(el, html`<div class="cert-new"><section class="card"><h2>${t('cert.issue')}</h2><form class="stack" id="cf">
+      <label>${t('cert.name')}<input id="cName" maxlength="80" autocomplete="off" value="${who ? who.name : ''}" placeholder="${t('cert.name_ph')}" required></label><div id="cWho" class="cert-who" aria-live="polite"></div>
+      <fieldset><legend>${t('cert.which')}</legend><div class="cert-lv">${d.levels.map((l, i) => html`<label style="--c:${tierColor(i)}"><input type="radio" name="lv" value="${i}" ${pick === i ? 'checked' : ''}><span><i></i>${tx(l)}</span></label>`)}<label style="--c:#5a6580"><input type="radio" name="lv" value="track"><span><i></i>${t('cert.track')}</span></label></div></fieldset>
+      <div id="cTrack" class="stack" hidden><label>${t('cert.track_name')}<input id="cT" maxlength="60" placeholder="${t('cert.track_ph')}"></label>
+        <fieldset><legend>${t('prof.theme')}</legend><div class="cert-cols">${TIERS.map((c, i) => html`<label style="--c:${c}"><input type="radio" name="col" value="${i}" ${i === color ? 'checked' : ''} aria-label="${t('prof.theme')} ${i + 1}"><span></span></label>`)}</div></fieldset></div>
+      <p class="note" id="cWarn" hidden></p><button class="btn primary big block" id="cGo">${icon('award')}${t('cert.go')}</button></form></section>
+    <section class="card"><h2>${t('cert.preview')}</h2><canvas class="cert-big" id="cPrev" width="1000" height="707"></canvas></section></div>
+    <section class="card"><h2>${t('cert.issued')}</h2>${d.issued.length ? html`<ul class="cert-list">${d.issued.map(c => html`<li style="--c:${tierColor(c.tier)}"><i></i><div><b>${c.name}</b><p class="muted">${tx(c, 'title')} · ${fmtDate(c.issued_at)}</p></div><a class="btn ghost sm" href="#/u/${c.user_id}/certs">${t('cert.open')}</a><button class="btn ghost sm" data-rev="${c.id}">${t('cert.revoke')}</button></li>`)}</ul>` : empty(t('cert.none'))}</section>`);
+  const paint = () => {
+    const off = document.createElement('canvas'), n = ++seq; drawCert(off, cert(), 1000).then(() => { if (n !== seq) return; const c = $('#cPrev', el); if (!c) return; c.width = off.width; c.height = off.height; c.getContext('2d').drawImage(off, 0, 0); }).catch(() => {});
+    const w = $('#cWarn', el), early = who && pick !== 'track' && pick > who.level; w.hidden = !early; if (early) w.textContent = t('cert.early', { name: who.name, level: tx(d.levels[who.level]) });
+    $('#cTrack', el).hidden = pick !== 'track'; $('#cT', el).required = pick === 'track';
+  };
+  const matches = q => { const f = s => s.toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[\u064b-\u0652]/g, ''); return q ? d.members.filter(m => f(m.name).includes(f(q))) : []; };
+  const whoBox = () => { const q = $('#cName', el).value.trim(), found = matches(q).slice(0, 6);
+    $('#cWho', el).innerHTML = String(who ? html`<p class="cert-ok">${avatar(who, 34)}<span>${t('cert.goes_to')} <b>${who.name}</b></span><button type="button" class="btn ghost sm" id="cChange">${t('cert.change')}</button></p>`
+      : q ? found.length ? html`${found.map(m => html`<button type="button" class="cert-m" data-m="${m.id}">${avatar(m, 34)}<span>${m.name}<small>${tx(d.levels[m.level])}</small></span></button>`)}` : html`<p class="muted">${t('cert.no_member')}</p>` : ''); };
+  const choose = m => { who = m; $('#cName', el).value = m.name; pick = pick === 'track' ? pick : m.level; if (pick !== 'track') $(`[name=lv][value="${pick}"]`, el).checked = true; whoBox(); paint(); };
+  const f = $('#cf', el);
+  $('#cName', el).oninput = () => { if (!who) whoBox(); paint(); };
+  $('#cWho', el).onclick = e => { const b = e.target.closest('[data-m]'); if (b) choose(d.members.find(m => String(m.id) === b.dataset.m)); else if (e.target.closest('#cChange')) { who = null; $('#cName', el).value = ''; whoBox(); paint(); $('#cName', el).focus(); } };
+  $('#cT', el).oninput = e => { track = e.target.value.trim(); paint(); };
+  f.onchange = e => { if (e.target.name === 'lv') { pick = e.target.value === 'track' ? 'track' : Number(e.target.value); paint(); } else if (e.target.name === 'col') { color = Number(e.target.value); paint(); } };
+  f.onsubmit = async e => {
+    e.preventDefault();
+    if (!who) { const m = matches($('#cName', el).value.trim()); if (m.length === 1) choose(m[0]); else return toast(t(m.length ? 'cert.pick_one' : 'cert.no_member'), 'err'); }
+    if (!$('#cWarn', el).hidden && !(await confirmBox($('#cWarn', el).textContent + ' ' + t('cert.anyway')))) return;
+    const body = { userId: who.id, name: $('#cName', el).value.trim(), kind: pick === 'track' ? 'track' : 'level', ...(pick === 'track' ? { title: track, color } : { level: pick }) };
+    if (await act($('#cGo', el), () => api('/admin/certificates', { method: 'POST', body }), t('cert.done'))) location.hash = `#/${who.id === state.me.id ? 'profile' : 'u/' + who.id}/certs`;
+  };
+  $$('[data-rev]', el).forEach(b => b.onclick = async () => { if (await confirmBox(t('cert.revoke_q')) && await act(b, () => api(`/admin/certificates/${b.dataset.rev}/revoke`, { method: 'POST' }), t('saved'))) reload(); });
+  whoBox(); paint();
 }
 
 // ---------- Announcements ----------

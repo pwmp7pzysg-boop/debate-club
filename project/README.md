@@ -36,7 +36,7 @@ Never put white text on orange — use navy. All text pairs meet 4.5:1.
 
 **Sides.** Proposition = `side-prop` (blue), Opposition = `side-opp` (orange). On the timer the WHOLE screen takes the side colour — blue for المؤيد, orange for المعارض, navy for prep — so the room knows whose turn it is at a glance. They differ in lightness, so they stay distinct for colour-blind viewers.
 
-**Type.** One family: **IBM Plex Sans Arabic** (Google Fonts, weights 400–700). Headings are medium (600), body 400 with a 1.65 line height — Arabic needs the room. The timer digits are 136px / 700, tabular, always LTR.
+**Type.** One family: **Vazirmatn** (Google Fonts, weights 400–700). Headings are medium (600), body 400 with a 1.65 line height — Arabic needs the room. The timer digits are 136px / 700, tabular, always LTR.
 
 **Space and shape.** Spacing steps 4 → 64px (`space-1`…`space-7`); card padding `space-5`, grid gap `space-4`. Radii: `radius-sm` 10px controls, `radius-md` 16px cards, `radius-pill` for pills and the round play button.
 

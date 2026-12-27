@@ -1,6 +1,7 @@
 // App shell: router, navigation, booking board, celebrations.
 import { api, state, t, L, tx, html, raw, icon, avatar, badge, num, modal, empty, errorBox, applyLocale, isAdmin, ApiError } from './core.js';
 import * as P from './pages.js';
+import { voteBox } from './votebox.js';
 import { votePage, pollPage, revealPage } from './vote.js';
 import { timerPage } from './timer.js';
 import { adminPage } from './admin.js';
@@ -14,7 +15,7 @@ const app = $('#app');
 
 // Exactly five destinations. Everything else is reached from one of them, and keeps the right one lit.
 const NAV = [['#/', 'home', 'nav.home'], ['#/sessions', 'calendar', 'nav.sessions'], ['#/tools', 'tools', 'nav.tools'], ['#/community', 'users', 'nav.community'], ['#/profile', 'user', 'nav.profile']];
-const UNDER = { '': '#/', sessions: '#/sessions', book: '#/sessions', history: '#/sessions', vote: '#/sessions', tools: '#/tools', community: '#/community', u: '#/community', mountain: '#/community', invite: '#/community', profile: '#/profile', awards: '#/profile' };
+const UNDER = { '': '#/', sessions: '#/sessions', book: '#/sessions', history: '#/sessions', vote: '#/sessions', voting: '#/tools', tools: '#/tools', community: '#/community', u: '#/community', mountain: '#/community', invite: '#/community', profile: '#/profile', awards: '#/profile' };
 // Addresses from before the redesign: in bookmarks and in older notifications.
 const MOVED = { meetings: () => '#/sessions', bookings: () => '#/profile', members: () => '#/community/members', activity: () => '#/community/activity', leaderboard: p => '#/community/leaderboard' + (p[1] ? '/' + p[1] : ''), book: p => p[1] ? null : '#/sessions', history: p => p[1] ? null : '#/sessions/past' };
 
@@ -72,14 +73,15 @@ async function render() {
   app.className = 'shell';
   if (!$('#main', app)) paintShell();
   paintNav(head);
+  $('#main').dataset.page = head || 'home';
   const main = $('#main');
   main.scrollTo?.(0, 0); window.scrollTo(0, 0);
   main.focus({ preventScroll: true });
   const page = await guard(async () => {
     switch (head) {
       case '': return P.homePage(main);
-      case 'profile': return P.profilePage(main);
-      case 'u': return P.profilePage(main, parts[1]);
+      case 'profile': return P.profilePage(main, undefined, parts[1]);
+      case 'u': return P.profilePage(main, parts[1], parts[2]);
       case 'sessions': return P.sessionsPage(main, parts[1]);
       case 'book': return bookPage(main, parts[1]);
       case 'tools': return P.toolsPage(main);
@@ -89,6 +91,7 @@ async function render() {
       case 'invite': return P.invitePage(main);
       case 'history': return P.historyPage(main, parts[1]);
       case 'notifications': return P.notificationsPage(main);
+      case 'voting': return voteBox(main, parts[1]);
       case 'vote': return votePage(main, parts[1]);
       case 'admin': if (!isAdmin()) return go('#/'); return adminPage(main, parts.slice(1));
       default: main.innerHTML = String(empty(t('not_found'), html`<a class="btn primary" href="#/">${t('nav.home')}</a>`));
@@ -111,7 +114,7 @@ function paintShell() {
   const club = L(state.setup.club.en, state.setup.club.ar);
   app.innerHTML = String(html`
   <header class="top"><div class="top-in">
-    <a class="brand" href="#/"><img src="/_blob/38eb2fcc9b7da301b5838fcb67aa5538" alt=""><span>${club}</span></a>
+    <a class="brand" href="#/"><span class="wm" aria-hidden="true"></span><span class="sr">${club}</span></a>
     <nav class="mainnav" id="nav" aria-label="${t('nav.main')}"></nav>
     <div class="top-actions">
       <a class="icon-btn bell" id="bellBtn" href="#/notifications" aria-label="${t('nav.notifications')}">${icon('bell')}<span class="dotn" hidden></span></a>
