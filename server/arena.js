@@ -5,7 +5,7 @@ const MOTIONS = require('./motions');
 const CATS = ['social', 'political', 'economic', 'environment', 'history', 'sports', 'tech', 'education', 'health', 'ethics', 'culture'];
 const ROOM_HOURS = 12;
 
-module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFound, HttpError, L, now, str, int, deviceId, newDevice, ipOf }) {
+module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFound, HttpError, L, now, str, int, deviceId, newDevice, ipOf, lineOfReq, guard }) {
   if (!db.ready) db.exec(`
   CREATE TABLE IF NOT EXISTS motions (
     id INTEGER PRIMARY KEY, text TEXT NOT NULL, cats TEXT NOT NULL DEFAULT '[]', status TEXT NOT NULL DEFAULT 'approved',
@@ -58,13 +58,13 @@ module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFo
   const tries = cloud.map('tries');
   const WINDOW = 10 * 60e3;
   const bucket = (req, kind) => {
-    const key = kind + ' ' + ipOf(req);
+    const key = kind + ' ' + lineOfReq(req);
     let t = tries.get(key);
     if (!t || Date.now() - t.at > WINDOW) { t = { n: 0, at: Date.now() }; }
     return t;
   };
   setInterval(() => { for (const [k, t] of tries) if (Date.now() - t.at > WINDOW) tries.delete(k); }, WINDOW).unref();
-  const count = (req, kind) => { const t = bucket(req, kind); t.n++; tries.set(kind + ' ' + ipOf(req), t); return t.n; };
+  const count = (req, kind) => { const t = bucket(req, kind); t.n++; tries.set(kind + ' ' + lineOfReq(req), t); return t.n; };
   function limit(req, kind) { if (count(req, kind) > 60) throw new HttpError(429, 'locked'); }
   // Look something up by its public code; too many wrong codes lock this address for a while.
   function byCode(req, find) {
@@ -95,7 +95,7 @@ module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFo
     return { motions: rows, counts, cats: CATS };
   });
   route('POST', '/api/arena/motions/suggest', (ctx) => {
-    const u = need(ctx);
+    const u = need(ctx); guard.take('suggest', u.id, 30);
     const lines = (str(ctx.body.text, 20000, 'text') || '').split('\n').map(s => s.trim()).filter(Boolean);
     if (!lines.length) bad('missing_text');
     if (lines.length > 50) bad('too_many');
@@ -132,6 +132,7 @@ module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFo
 
   // ================= Live rooms =================
   const streams = new Map(); // code -> Set(res)
+  const watching = new Map(); // line -> open streams
   const roomRow = code => {
     const r = db.prepare("SELECT * FROM arena_rooms WHERE code = ? AND status IN ('live','done') ORDER BY id DESC LIMIT 1").get(String(code));
     if (!r || Date.now() - r.updated_at > ROOM_HOURS * 3600e3) return null;
@@ -185,7 +186,7 @@ module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFo
   }
   route('POST', '/api/arena/rooms', (ctx) => {
     const b = ctx.body;
-    limit(ctx.req, 'create');
+    limit(ctx.req, 'create'); guard.take('rooms', lineOfReq(ctx.req), 120, 3600e3); // there are only 10,000 room codes for everybody
     const same = v => typeof v === 'string' && v.trim();
     if (same(b.prop) && same(b.prop) === same(b.opp)) bad('same_team');
     const out = createRoom({
@@ -251,10 +252,13 @@ module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFo
   // What the judges wrote, for the person about to announce the result.
   route('POST', '/api/arena/rooms/:code/ballots', (ctx) => ({ ballots: ballotsOf(controlled(ctx)) }));
   const actor = ctx => ctx.user ? ctx.user.id : null;
+  // A finished tournament's results are settled: whoever still holds a room's control can't change them until the organiser reopens it.
+  const settled = r => { if (r.match_id && db.prepare("SELECT 1 FROM t_matches m JOIN t_rounds d ON d.id = m.round_id JOIN tournaments t ON t.id = d.tournament_id WHERE m.id = ? AND t.status = 'finished'").get(r.match_id)) bad('tournament_finished'); };
   route('POST', '/api/arena/rooms/:code/control', (ctx) => {
     const r = controlled(ctx);
     const sp = JSON.parse(r.speeches), s = JSON.parse(r.state), t = Date.now();
     if (ctx.body.action === 'reopen') {
+      settled(r);
       if (r.status === 'done') tx(() => {
         db.prepare("UPDATE arena_rooms SET status = 'live', result = NULL, updated_at = ? WHERE id = ?").run(t, r.id);
         L.audit(db, actor(ctx), 'arena.reopen', `room:${r.id}`, { code: r.code, match: r.match_id, was: JSON.parse(r.result) });
@@ -318,6 +322,7 @@ module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFo
   route('POST', '/api/arena/rooms/:code/result', (ctx) => {
     const r = controlled(ctx);
     if (r.status !== 'live') bad('room_closed'); // reopen first: an announced result is never replaced silently
+    settled(r);
     if (!['prop', 'opp'].includes(ctx.body.winner)) bad('invalid_winner');
     const result = { winner: ctx.body.winner, best: str(ctx.body.best, 60, 'best'), note: str(ctx.body.note, 500, 'note') };
     tx(() => {
@@ -345,7 +350,9 @@ module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFo
   // Live updates with Server-Sent Events.
   route('GET', '/api/arena/rooms/:code/stream', { stream: true }, (ctx) => {
     const r = byCode(ctx.req, () => roomRow(ctx.params.code));
-    if (streams.get(r.code)?.size >= 300) throw new HttpError(429, 'locked');
+    const line = lineOfReq(ctx.req), mine = watching.get(line) || 0;
+    if (streams.get(r.code)?.size >= 300 || mine >= 150) throw new HttpError(429, 'locked'); // each open screen keeps a connection busy
+    watching.set(line, mine + 1); ctx.res.on('close', () => { const n = watching.get(line) - 1; if (n > 0) watching.set(line, n); else watching.delete(line); });
     ctx.res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     ctx.res.write(`retry: 2000\ndata: ${JSON.stringify(roomOut(r))}\n\n`);
     if (!streams.has(r.code)) streams.set(r.code, new Set());
@@ -409,7 +416,7 @@ module.exports = function arena({ route, db, cloud, tx, need, bad, forbid, notFo
       rounds: db.prepare('SELECT COUNT(*) AS n FROM t_rounds WHERE tournament_id = ?').get(t.id).n }));
   });
   route('POST', '/api/arena/tournaments', (ctx) => {
-    const u = need(ctx);
+    const u = need(ctx); guard.take('tournament', u.id, 20);
     const name = str(ctx.body.name, 100, 'name', { required: true });
     const id = Number(db.prepare('INSERT INTO tournaments (name, code, owner_id, created_at) VALUES (?, ?, ?, ?)').run(name, tCode(), u.id, now()).lastInsertRowid);
     return { id };

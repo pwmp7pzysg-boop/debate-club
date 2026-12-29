@@ -25,7 +25,7 @@ const RECORDS = ['debate-audio-recordings', 'debate-video-recordings', 'debate-t
 const CHUNK = 4 * MB;
 const LINK_MS = 5 * 60e3, MEDIA_MS = 2 * 3600e3;   // signed links: 5 minutes, or 2 hours so a recording can be played through
 const UNFINISHED_MS = 24 * 3600e3, TRASH_DAYS = 30;
-const MEMBER_QUOTA = 3 * GB, KEEP_FREE = 2 * GB;
+const MEMBER_QUOTA = 3 * GB, CLOUD_QUOTA = 60 * MB, CLOUD_MEMBERS = 200 * MB, KEEP_FREE = 2 * GB; // on Vercel all members share 300 MB
 
 module.exports = function storage({ route, db, cloud, tx, need, needSuper, bad, forbid, notFound, HttpError, L, now, str, int, csv, arena, DATA, UPLOADS }) {
   const ROOT = path.join(DATA, 'storage'), INCOMING = path.join(ROOT, '.incoming');
@@ -273,7 +273,9 @@ module.exports = function storage({ route, db, cloud, tx, need, needSuper, bad, 
     if (old) { if (cloud.on) fresh(old); return progress(old); }
     const mine = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS total, COALESCE(SUM(CASE WHEN status = 'uploading' THEN 1 ELSE 0 END), 0) AS open FROM storage_files WHERE uploader_id = ? AND status IN ('uploading','ready','deleted')").get(u.id);
     if (mine.open >= 5) bad('too_many_uploads');
-    if (!L.isAdmin(u) && (mine.total + size > MEMBER_QUOTA || mine.n >= 300)) bad('storage_quota');
+    if (!L.isAdmin(u) && (mine.total + size > (cloud.on ? CLOUD_QUOTA : MEMBER_QUOTA) || mine.n >= 300)) bad('storage_quota');
+    // On Vercel, members' files together leave room for photos and the admins' files, however many accounts somebody makes.
+    if (cloud.on && !L.isAdmin(u) && db.prepare("SELECT COALESCE(SUM(f.size), 0) AS n FROM storage_files f JOIN users x ON x.id = f.uploader_id WHERE x.role = 'member' AND f.status IN ('uploading','ready','deleted')").get().n + size > CLOUD_MEMBERS) throw new HttpError(507, 'storage_full');
     room(size);
     const id = crypto.randomUUID();
     const f = Object.assign(t, { id, folder, path: `${folder}/${id}.${ext}`, kind: 'original', name, ext, size, fingerprint, status: 'uploading', uploader_id: u.id, basis, consent_at: B.consent ? now() : null, created_at: now() });
@@ -300,6 +302,7 @@ module.exports = function storage({ route, db, cloud, tx, need, needSuper, bad, 
       if (have < 0) { fail(f); bad('upload_lost'); }
       if (int(ctx.query.get('offset'), 'offset', 0, 1e12) !== have) throw new HttpError(409, 'wrong_offset');
       if (have + ctx.raw.length > f.size) bad('wrong_size');
+      room(ctx.raw.length); // others may have filled it since this began
       fs.appendFileSync(temp(f), ctx.raw); cloud.append(temp(f), ctx.raw);
       if (have + ctx.raw.length < f.size) return progress(f);
       return await finish(u, f);

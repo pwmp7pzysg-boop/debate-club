@@ -13,6 +13,7 @@ types.setTypeParser(20, Number); types.setTypeParser(1700, Number);
 
 const SKIP = ['cloud_files', 'cloud_state', 'sessions']; // files are saved as files; everyone simply signs in again
 const NAME = /^\d{4}-\d{2}-\d{2}_\d{4}(\d{2})?$/, KEEP = 30, PART = 512 * 1024;
+const WAITS = [60e3, 60e3, ...Array(20).fill(15 * 60e3)]; // no connection: twice after a minute, then every quarter of an hour for five hours
 const q = s => '"' + s.replaceAll('"', '""') + '"';
 
 async function connect(envFile) {
@@ -116,7 +117,7 @@ if (require.main === module) (async () => {
   };
   try {
     if (what === 'restore') return say(await restore(envFile, folder), true);
-    let r; for (let i = 0; ; i++) { try { r = await backup(envFile, folder); break; } catch (e) { if (i >= 2 || !/ENOTFOUND|ETIMEDOUT|ECONN|EAI_AGAIN|timeout|terminated/i.test(e.code + e.message)) throw e; await new Promise(ok => setTimeout(ok, process.env.QUIET ? 100 : 60e3)); } } // the Mac may only just have woken up
+    let r; for (let i = 0; ; i++) { try { r = await backup(envFile, folder); break; } catch (e) { if (i >= WAITS.length || !/ENOTFOUND|ETIMEDOUT|ECONN|EAI_AGAIN|timeout|terminated/i.test(e.code + e.message)) throw e; await new Promise(ok => setTimeout(ok, process.env.QUIET ? 50 : WAITS[i])); } } // the Mac may only just have woken up, or be offline for a while
     say(`${r.name}: ${r.text}${r.bad.length ? '. ' + r.bad.join('; ') : ''}`, !r.bad.length); if (r.bad.length) process.exitCode = 1;
   } catch (e) { say(`no backup was made: ${e.message}`.replace(/postgres:\/\/\S+/g, '…'), false); process.exitCode = 1; }
 })();

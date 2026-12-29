@@ -188,7 +188,8 @@ export async function copy(text, msg = 'نُسخ النص') {
 }
 export const loading = () => html`<div class="skel" aria-busy="true"><span></span><span></span><span class="s"></span></div>`;
 export const emptyState = (msg, extra) => html`<div class="empty">${icon('spark')}<p>${msg}</p>${extra || ''}</div>`;
-export const errorState = e => html`<div class="empty err">${icon('x')}<p>${errText(e)}</p><button class="btn ghost" onclick="location.reload()">إعادة المحاولة</button></div>`;
+document.addEventListener('click', e => { if (e.target.closest?.('[data-reload]')) location.reload(); });
+export const errorState = e => html`<div class="empty err">${icon('x')}<p>${errText(e)}</p><button class="btn ghost" data-reload>إعادة المحاولة</button></div>`;
 export const pageHead = (title, sub, extra) => html`<header class="phead"><div><h1>${title}</h1>${sub ? html`<p>${sub}</p>` : ''}</div>${extra || ''}</header>`;
 
 // Code entry: four boxes that behave like one field (paste, backspace, arrow keys).

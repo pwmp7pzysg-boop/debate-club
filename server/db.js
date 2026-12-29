@@ -318,6 +318,7 @@ function open(file) {
     if (db.ready) return db;
   } else {
     db = new DatabaseSync(file);
+    try { fs.chmodSync(file, 0o600); } catch {} // members' details: only the account running the site reads them (its -wal and -shm files follow)
     db.exec('PRAGMA journal_mode = WAL;');
   }
   db.exec(SCHEMA);

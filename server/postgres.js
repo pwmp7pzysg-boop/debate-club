@@ -47,22 +47,34 @@ const bind = v => {
 };
 
 class PostgresDatabase {
-  constructor(url) {
+  constructor(url, waitMs = WAIT_MS) {
     const u = new URL(url), local = ['127.0.0.1', 'localhost'].includes(u.hostname);
     const config = { host: u.hostname, port: Number(u.port || 5432), user: decodeURIComponent(u.username), password: decodeURIComponent(u.password), database: decodeURIComponent(u.pathname.slice(1)) || 'postgres' };
     if (!local) config.ssl = { ca: require('./supabase-ca'), rejectUnauthorized: true, servername: u.hostname };
+    this.config = config; this.waitMs = waitMs; this.depth = 0; this.known = new Map(); this.asked = 0;
+    this.connect();
+  }
+
+  // Each worker has its own line and signal, so nothing from an abandoned one can reach the next.
+  connect() {
     this.flag = new Int32Array(new SharedArrayBuffer(4));
     const { port1, port2 } = new MessageChannel();
-    this.port = port1; this.depth = 0; this.known = new Map();
-    this.worker = new Worker(path.join(__dirname, 'pg-worker.js'), { workerData: { port: port2, flag: this.flag, config, waitMs: WAIT_MS }, transferList: [port2], execArgv: [], env: {} });
+    this.port = port1;
+    this.worker = new Worker(path.join(__dirname, 'pg-worker.js'), { workerData: { port: port2, flag: this.flag, config: this.config, waitMs: this.waitMs }, transferList: [port2], execArgv: [], env: {} });
     this.worker.unref(); port1.unref();
   }
+  // No answer in time. A late one must never be taken for the answer to the next question, so that worker goes, and its unfinished transaction with it.
+  // `depth` stays: the rest of an interrupted transaction is refused by the new worker, instead of being saved piece by piece.
+  restart() { this.port.close(); this.worker.terminate(); this.connect(); }
 
   send(...steps) {
     Atomics.store(this.flag, 0, 0);
-    this.port.postMessage({ steps, open: this.depth > 0 });
-    if (Atomics.wait(this.flag, 0, 0, WAIT_MS) === 'timed-out') { this.depth = 0; throw new Error('database timed out'); }
-    const { rows, count, error } = receiveMessageOnPort(this.port).message;
+    const n = ++this.asked;
+    this.port.postMessage({ n, steps, open: this.depth > 0 });
+    if (Atomics.wait(this.flag, 0, 0, this.waitMs) === 'timed-out') { this.restart(); throw new Error('database timed out'); }
+    const reply = receiveMessageOnPort(this.port)?.message;
+    if (reply?.n !== n) { this.restart(); throw new Error('database answered out of order'); }
+    const { rows, count, error } = reply;
     if (error) {
       if (error.lost) throw new Error('database unreachable');
       const e = new Error((WORDS[error.code] ? WORDS[error.code] + ': ' : '') + (error.constraint || error.message)); e.pg = error.code; throw e;

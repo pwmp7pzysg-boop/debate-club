@@ -185,6 +185,8 @@ try {
   const pub = await laptop.get('/arena/t/' + t.code);
   ok(pub.status === 200 && pub.body.standings.length === 5 && pub.body.can_edit === false, 'public code shows standings read-only');
   ok((await member.patch('/arena/tournaments/' + tId, { status: 'finished' })).status === 200, 'tournament marked finished');
+  ok((await laptop.post(`/arena/rooms/${room.body.code}/control`, { token: room.body.token, action: 'reopen' })).body.error === 'tournament_finished'
+    && (await member.get('/arena/tournaments/' + tId)).body.rounds[0].matches.find(m => m.id === m2.id).winner === 'opp', 'a room cannot change the result of a finished tournament');
   ok((await member.get('/arena/tournaments')).body.some(x => x.id === tId && x.teams === 5), 'listed with team count');
   ok((await member.del('/arena/tournaments/' + tId)).status === 200 && (await member.get('/arena/tournaments/' + tId)).status === 404, 'tournament deleted');
 

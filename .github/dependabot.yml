@@ -1,0 +1,7 @@
+# GitHub proposes updates for the packages the site uses. Nothing is merged by itself.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3

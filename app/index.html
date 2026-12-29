@@ -11,14 +11,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="/app/app.css">
-<script>
-  // Apply language and colour mode before the first paint.
-  (function () {
-    var l = localStorage.getItem('lang') || 'ar', m = localStorage.getItem('mode') || 'auto';
-    var d = document.documentElement; d.lang = l; d.dir = l === 'ar' ? 'rtl' : 'ltr';
-    d.dataset.mode = m === 'dark' || (m === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
-  })();
-</script>
+<script src="/app/boot.js"></script>
 <script type="module" src="/app/main.js"></script>
 </head>
 <body>

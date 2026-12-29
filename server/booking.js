@@ -11,7 +11,7 @@ const cardOf = new Map(); for (const c of CARDS) for (const k of [...c.slots, ..
 const teamOf = key => PROP.includes(key) ? 'prop' : OPP.includes(key) ? 'opp' : null;
 const TEAM = { prop: ['the Proposition team', 'فريق الموالاة'], opp: ['the Opposition team', 'فريق المعارضة'] };
 
-module.exports = ({ route, db, tx, need, needArea, bad, forbid, notFound, L, now, int }) => {
+module.exports = ({ route, db, tx, need, needArea, bad, forbid, notFound, L, now, int, guard }) => {
   const meetingRow = id => db.prepare('SELECT * FROM meetings WHERE id = ?').get(int(id, 'id')) || notFound();
   const drawRow = mid => db.prepare('SELECT * FROM team_draws WHERE meeting_id = ?').get(mid);
   const isToday = m => m.date === L.kuwaitToday();
@@ -129,10 +129,10 @@ module.exports = ({ route, db, tx, need, needArea, bad, forbid, notFound, L, now
     tellAdmins(u.id, `${u.name} booked ${card.en} (${m.title_en}).`, `${u.name} حجز دور ${card.ar} (${m.title_ar}).`);
     return { id, status: 'confirmed', card: card.key, team: teamOf(place.role_key) };
   }
-  route('POST', '/api/meetings/:id/book', ctx => { const u = need(ctx); return tx(() => book(u, meetingRow(ctx.params.id), CARDS.find(c => c.key === ctx.body.role)))(); });
+  route('POST', '/api/meetings/:id/book', ctx => { const u = need(ctx); guard.take('book', u.id, 40); return tx(() => book(u, meetingRow(ctx.params.id), CARDS.find(c => c.key === ctx.body.role)))(); });
   // The same booking, addressed by a place instead of a card.
   route('POST', '/api/meetings/:id/roles/:roleId/book', ctx => {
-    const u = need(ctx);
+    const u = need(ctx); guard.take('book', u.id, 40); // each booking tells the admins
     return tx(() => {
       const m = meetingRow(ctx.params.id), mr = db.prepare('SELECT role_key FROM meeting_roles WHERE id = ? AND meeting_id = ?').get(int(ctx.params.roleId, 'role'), m.id);
       if (!mr) notFound();

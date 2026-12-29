@@ -18,17 +18,17 @@ async function connected(open) {
   await c.connect();
   return client = c;
 }
-port.on('message', async ({ steps, open }) => {
-  let out;
+port.on('message', async ({ n, steps, open }) => {
+  let out; const until = Date.now() + waitMs - 2000; // for all the steps together, so the answer is there before the other thread stops waiting
   try {
     const c = await connected(open); let r;
-    for (const { sql, args } of steps) r = await within(c.query(args ? { text: sql, values: args } : sql), waitMs - 1000);
+    for (const { sql, args } of steps) r = await within(c.query(args ? { text: sql, values: args } : sql), Math.max(1, until - Date.now()));
     out = Array.isArray(r) ? { rows: [], count: 0 } : { rows: r.rows, count: r.rowCount || 0 };
   } catch (e) {
     out = { error: { message: e.message, code: e.code, constraint: e.constraint } };
     if (!e.code || !/^[0-9A-Z]{5}$/.test(e.code) || /^(08|57P)/.test(e.code)) { drop(); out.error.lost = true; } // the connection itself failed
   }
   last = Date.now();
-  port.postMessage(out);
+  port.postMessage({ n, ...out });
   Atomics.store(flag, 0, 1); Atomics.notify(flag, 0);
 });

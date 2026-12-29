@@ -282,6 +282,7 @@ export const STRINGS = {
   'err.forbidden': ['You don’t have access to this.', 'ليست لديك صلاحية لذلك.'], 'err.not_found': ['Not found.', 'غير موجود.'], 'err.bad_origin': ['Request blocked.', 'تم حظر الطلب.'],
   'err.too_large': ['The image is larger than 3 MB.', 'حجم الصورة أكبر من 3 ميجابايت.'], 'err.not_an_image': ['Use a PNG, JPG or WebP image.', 'استخدم صورة PNG أو JPG أو WebP.'],
   'err.email_taken': ['This email is already registered.', 'هذا البريد مسجّل مسبقاً.'], 'err.invalid_email': ['Enter a valid email.', 'أدخل بريداً صحيحاً.'],
+  'err.common_password': ['This password is one of the first people guess. Choose another.', 'كلمة المرور هذه من أول ما يُخمَّن. اختر غيرها.'],
   'err.weak_password': ['Use at least 8 characters with letters and numbers.', 'استخدم 8 أحرف على الأقل فيها حروف وأرقام.'],
   'err.wrong_password': ['The password is incorrect.', 'كلمة المرور غير صحيحة.'], 'err.registration_closed': ['Registration is closed. Ask an admin.', 'التسجيل مغلق. تواصل مع المشرف.'],
   'err.setup_first': ['The club is not set up yet.', 'لم يُجهَّز النادي بعد.'], 'err.invalid_referral': ['This referral code does not exist.', 'رمز الدعوة غير موجود.'],

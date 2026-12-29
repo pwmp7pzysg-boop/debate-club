@@ -214,7 +214,8 @@ export async function act(btn, fn, okMsg) {
 
 export const loading = () => html`<div class="state loading" aria-busy="true"><span class="sk"></span><span class="sk"></span><span class="sk short"></span></div>`;
 export const empty = (msg, actionHtml) => html`<div class="state empty">${icon('clipboard')}<p>${msg}</p>${actionHtml || ''}</div>`;
-export const errorBox = e => html`<div class="state error">${icon('x')}<p>${errorText(e)}</p><button class="btn ghost" onclick="location.reload()">${t('retry')}</button></div>`;
+document.addEventListener('click', e => { if (e.target.closest?.('[data-reload]')) location.reload(); });
+export const errorBox = e => html`<div class="state error">${icon('x')}<p>${errorText(e)}</p><button class="btn ghost" data-reload>${t('retry')}</button></div>`;
 
 export function formData(form) {
   const o = {};

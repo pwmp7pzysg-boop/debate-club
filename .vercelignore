@@ -4,3 +4,5 @@ backups
 node_modules
 render.yaml
 PLATFORM.md
+.env*
+SECURITY_REPORT.md

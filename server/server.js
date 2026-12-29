@@ -4,9 +4,12 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { pipeline } = require('node:stream');
 const { open, now, transaction, addMeetingRoles, CARDS } = require('./db');
 const L = require('./logic');
 const cloudOf = require('./cloud');
+const S = require('./security');
+const cleanPhoto = require('./photos');
 
 const ROOT = path.resolve(__dirname, '..');
 const DATA = path.resolve(process.env.CLUB_DATA || (cloudOf.CLOUD ? '/tmp/club' : path.join(ROOT, 'data')));
@@ -17,7 +20,7 @@ const cloud = cloudOf(db, DATA);
 const tx = fn => transaction(db, fn);
 
 const AREAS = ['members', 'meetings', 'bookings', 'voting', 'points', 'awards', 'reports', 'announcements'];
-const SESSION_DAYS = 30;
+const SESSION_DAYS = 30, ADMIN_DAYS = 14; // admins sign in again after two weeks
 const MAX_IMAGE = 3 * 1024 * 1024;
 const MAX_PASSWORD = 200;
 
@@ -27,17 +30,7 @@ const bad = (code, msg) => { throw new HttpError(400, code, msg); };
 const forbid = () => { throw new HttpError(403, 'forbidden'); };
 const notFound = () => { throw new HttpError(404, 'not_found'); };
 
-function hashPassword(pw) {
-  const salt = crypto.randomBytes(16);
-  const hash = crypto.scryptSync(pw, salt, 64);
-  return `scrypt$${salt.toString('hex')}$${hash.toString('hex')}`;
-}
-function checkPassword(pw, stored) {
-  const [, salt, hash] = String(stored).split('$');
-  if (!salt || !hash) return false;
-  const h = crypto.scryptSync(pw, Buffer.from(salt, 'hex'), 64);
-  return crypto.timingSafeEqual(h, Buffer.from(hash, 'hex'));
-}
+const { hashPassword, checkPassword } = S;
 const DUMMY = hashPassword(crypto.randomBytes(16).toString('hex'));
 const sha = s => crypto.createHash('sha256').update(s).digest('hex');
 function referralCode() {
@@ -68,33 +61,55 @@ const isDate = s => { if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s
 const isTime = s => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// Login throttling: 5 wrong passwords lock that account for 15 minutes for the address that tried them,
-// so nobody can lock a member out from elsewhere. 50 wrong attempts on any accounts lock the address itself.
-const LOCK_MS = 15 * 60 * 1000;
-const fails = cloud.map('fails');
 // Behind a host's proxy every visitor shares the proxy's address, so the attempt limits need the header where the host puts the real one.
 // Set CLIENT_IP_HEADER only to a header the host itself overwrites: otherwise visitors could write their own.
 const IP_HEADER = (process.env.CLIENT_IP_HEADER || (process.env.VERCEL ? 'x-real-ip' : '')).toLowerCase();
 const ipOf = req => (IP_HEADER && String(req.headers[IP_HEADER] || '').split(',')[0].trim().slice(0, 64)) || req.socket.remoteAddress || 'x';
 ipOf.proxied = !!IP_HEADER;
-const failKeys = (req, email) => [[`${ipOf(req)} ${email}`, 5], [ipOf(req), 50]];
-function checkThrottle(req, email) {
-  if (failKeys(req, email).some(([k]) => fails.get(k)?.until > Date.now())) throw new HttpError(429, 'locked', 'Too many attempts. Try again in 15 minutes.');
+const lineOfReq = req => S.lineOf(ipOf(req));
+const guard = S.guard({ db, cloud, tx, HttpError, L, now, lineOfReq });
+
+// Login throttling, for 15 minutes each:
+//   5 wrong passwords for one account from one line (home, phone, office): nobody can lock a member out from elsewhere.
+//   50 wrong passwords from one line, whatever the accounts.
+//   20 wrong passwords for one account from anywhere, for guesses spread over many lines. Devices the member has used before are let through,
+//   so the attacker is stopped and the member is not.
+const LOCK_MS = 15 * 60 * 1000;
+const fails = cloud.map('fails');
+const failKeys = (req, email) => [['pair', `${lineOfReq(req)} ${email}`, 5], ['line', lineOfReq(req), 50], ['account', 'account ' + email, 20]].map(([kind, k, max]) => [kind, sha(k), max]);
+function checkThrottle(req, email, trusted) {
+  if (failKeys(req, email).some(([kind, k]) => !(trusted && kind === 'account') && fails.get(k)?.until > Date.now())) throw new HttpError(429, 'locked', 'Too many attempts. Try again in 15 minutes.');
 }
-function failed(req, email) {
-  for (const [k, max] of failKeys(req, email)) {
-    const old = fails.get(k);
-    const f = old && Date.now() - old.at < LOCK_MS ? old : { n: 0, until: 0, at: Date.now() };
-    f.n++; if (f.n >= max) { f.until = Date.now() + LOCK_MS; f.at = Date.now(); f.n = 0; }
-    fails.set(k, f);
-  }
+// Returns what was locked by this wrong attempt. Never call it inside a transaction that is then refused: the count would be rolled back with it.
+function failed(req, email, user) {
+  if (db.depth > 0) throw new Error('wrong attempts must be counted outside a transaction');
+  const hit = tx(() => failKeys(req, email).filter(([, k, max]) => {
+    const old = fails.get(k), f = old && Date.now() - old.at < LOCK_MS ? old : { n: 0, until: 0, at: Date.now() };
+    const lock = ++f.n >= max; if (lock) { f.until = Date.now() + LOCK_MS; f.at = Date.now(); f.n = 0; }
+    fails.set(k, f); return lock;
+  }).map(([kind]) => kind))();
+  guard.event('login_failed', req, { userId: user?.id });
+  if (!hit.length) return;
+  guard.event('login_locked', req, { userId: user?.id, keep: true, what: hit.join('+') });
+  if (user && user.role !== 'member') guard.alert(user.id, 'wrong-passwords', 'Many wrong passwords were tried on your account, so sign-in from there is paused for 15 minutes. If it wasn’t you, change your password.', 'جُرّبت كلمات مرور خاطئة كثيرة على حسابك، فأُوقف الدخول من هناك 15 دقيقة. إن لم تكن أنت، فغيّر كلمة المرور.');
+  const boss = guard.owner();
+  if (boss && boss.id !== user?.id && hit.some(k => k !== 'pair')) guard.alert(boss.id, 'attack', 'Many wrong passwords are being tried on the site. Sign-in from there is paused; the details are in the audit log.', 'تُجرَّب كلمات مرور خاطئة كثيرة على الموقع. أُوقف الدخول من هناك، والتفاصيل في سجل التدقيق.');
 }
+const forgive = (req, email) => fails.delete(failKeys(req, email)[0][1]);
 setInterval(() => { for (const [k, f] of fails) if (Date.now() - f.at > LOCK_MS && f.until < Date.now()) fails.delete(k); }, LOCK_MS).unref();
+// A device this member has signed in on before. The value can't be made up, and changing the password makes the old ones worthless.
+const deviceMark = u => crypto.createHmac('sha256', u.pass).update('device:' + u.id).digest('hex');
+const knownDevice = (req, u) => { const m = /(?:^|;\s*)dev=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie || ''); return !!(m && u) && crypto.timingSafeEqual(Buffer.from(m[1]), Buffer.from(deviceMark(u))); };
+const deviceCookie = (req, u) => `dev=${deviceMark(u)}; HttpOnly; SameSite=Strict; Path=/api; Max-Age=31536000${secure(req)}`;
 // A member confirming with their own password while signed in.
 function confirmPassword(ctx, u, pw) {
-  checkThrottle(ctx.req, u.email);
-  if (typeof pw !== 'string' || pw.length > MAX_PASSWORD || !checkPassword(pw, u.pass)) { failed(ctx.req, u.email); bad('wrong_password'); }
-  fails.delete(failKeys(ctx.req, u.email)[0][0]);
+  checkThrottle(ctx.req, u.email, true);
+  if (typeof pw !== 'string' || pw.length > MAX_PASSWORD || !checkPassword(pw, u.pass).ok) { failed(ctx.req, u.email, u); bad('wrong_password'); }
+  forgive(ctx.req, u.email);
+}
+function checkNewPassword(pw, who) {
+  if (typeof pw !== 'string' || pw.length < 8 || pw.length > MAX_PASSWORD) bad('weak_password', 'Use at least 8 characters.');
+  if (S.weakPassword(pw, who)) bad('common_password', 'This password is too easy to guess.');
 }
 
 function readBody(req, limit) {
@@ -109,7 +124,7 @@ function readBody(req, limit) {
       if (size > limit * 8) req.destroy();
     });
     req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
+    req.on('error', reject); req.on('close', () => { if (!req.complete) reject(new HttpError(400, 'incomplete')); });
   });
 }
 
@@ -122,6 +137,9 @@ function imageType(buf) {
 function saveImage(buf) {
   const ext = imageType(buf);
   if (!ext) bad('not_an_image', 'Upload a PNG, JPEG or WebP image.');
+  buf = cleanPhoto(buf, ext); // no hidden location, date or device
+  if (!buf) bad('not_an_image', 'This photo is damaged.');
+  if (cloud.on && cloud.free() < buf.length) throw new HttpError(507, 'storage_full');
   const name = crypto.randomBytes(16).toString('hex') + '.' + ext;
   fs.writeFileSync(path.join(UPLOADS, name), buf); cloud.save(path.join(UPLOADS, name), buf);
   return '/uploads/' + name;
@@ -141,14 +159,17 @@ function currentUser(req) {
   if (!s || s.expires_at < Date.now()) return null;
   const u = db.prepare('SELECT * FROM users WHERE id = ?').get(s.user_id);
   if (!u || u.status !== 'active') return null;
+  if (u.role !== 'member' && s.expires_at - Date.now() < (SESSION_DAYS - ADMIN_DAYS) * 864e5) return null;
   // An admin looking at the site as a member really is treated as one. The cookie can only take rights away.
   return u.role !== 'member' && memberView(req) ? { ...u, role: 'member', areas: '[]' } : u;
 }
 const secure = req => req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
 function startSession({ req, res }, userId) {
+  const before = sessionToken(req);
+  if (before) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha(before)); // the one this browser had is over
   const token = crypto.randomBytes(32).toString('hex');
   db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').run(sha(token), userId, Date.now() + SESSION_DAYS * 864e5);
-  res.setHeader('Set-Cookie', `sid=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_DAYS * 86400}${secure(req)}`);
+  res.setHeader('Set-Cookie', [`sid=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_DAYS * 86400}${secure(req)}`, deviceCookie(req, db.prepare('SELECT * FROM users WHERE id = ?').get(userId))]);
 }
 
 function selfUser(u) {
@@ -186,19 +207,20 @@ function validateNewUser(b) {
   const name = str(b.name, 80, 'name', { required: true });
   const email = str(b.email, 160, 'email', { required: true }).toLowerCase();
   if (!EMAIL_RE.test(email)) bad('invalid_email');
-  if (typeof b.password !== 'string' || b.password.length < 8 || b.password.length > MAX_PASSWORD) bad('weak_password', 'Use at least 8 characters.');
+  checkNewPassword(b.password, { email, name });
   if (db.prepare('SELECT 1 FROM users WHERE email = ?').get(email)) bad('email_taken');
   return { name, email };
 }
 
 route('POST', '/api/setup', (ctx) => {
+  if (db.prepare('SELECT 1 FROM users LIMIT 1').get()) forbid();
+  if (SETUP_CODE) { // checked before the transaction, so that a wrong code stays counted
+    checkThrottle(ctx.req, 'setup');
+    const given = typeof ctx.body.setupCode === 'string' ? ctx.body.setupCode.trim() : '';
+    if (!crypto.timingSafeEqual(Buffer.from(sha(given)), Buffer.from(sha(SETUP_CODE)))) { failed(ctx.req, 'setup'); bad('invalid_setup_code'); }
+  }
   return tx(() => {
     if (db.prepare('SELECT 1 FROM users LIMIT 1').get()) forbid();
-    if (SETUP_CODE) {
-      checkThrottle(ctx.req, 'setup');
-      const given = typeof ctx.body.setupCode === 'string' ? ctx.body.setupCode.trim() : '';
-      if (!crypto.timingSafeEqual(Buffer.from(sha(given)), Buffer.from(sha(SETUP_CODE)))) { failed(ctx.req, 'setup'); bad('invalid_setup_code'); }
-    }
     const { name, email } = validateNewUser(ctx.body);
     const id = Number(db.prepare(`INSERT INTO users (email, name, pass, role, theme, referral_code, joined_at) VALUES (?, ?, ?, 'super_admin', 'navy', ?, ?)`)
       .run(email, name, hashPassword(ctx.body.password), referralCode(), now()).lastInsertRowid);
@@ -212,6 +234,7 @@ route('POST', '/api/setup', (ctx) => {
 route('POST', '/api/register', (ctx) => {
   if (L.setting(db, 'registration_open') !== '1') bad('registration_closed');
   if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) bad('setup_first');
+  guard.take('register', lineOfReq(ctx.req), 60, 3600e3); // a full classroom may join from one address
   return tx(() => {
     const { name, email } = validateNewUser(ctx.body);
     let referrer = null;
@@ -237,14 +260,23 @@ route('POST', '/api/register', (ctx) => {
 route('POST', '/api/login', (ctx) => {
   const email = (str(ctx.body.email, 160, 'email') || '').toLowerCase();
   const pw = typeof ctx.body.password === 'string' ? ctx.body.password.slice(0, MAX_PASSWORD + 1) : '';
-  checkThrottle(ctx.req, email);
-  const u = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  let u = db.prepare('SELECT * FROM users WHERE email = ?').get(email);
+  const known = knownDevice(ctx.req, u);
+  checkThrottle(ctx.req, email, known);
   // Unknown emails are checked against a dummy hash, so the response time doesn't reveal who is a member.
   const match = checkPassword(pw, u ? u.pass : DUMMY);
-  if (!u || !match) { failed(ctx.req, email); throw new HttpError(401, 'wrong_login'); }
+  if (!u || !match.ok) { failed(ctx.req, email, u); throw new HttpError(401, 'wrong_login'); }
   if (u.status !== 'active') throw new HttpError(403, 'deactivated');
-  fails.delete(failKeys(ctx.req, email)[0][0]);
+  forgive(ctx.req, email);
+  if (match.old) { // only if nobody changed the password meanwhile
+    db.prepare('UPDATE users SET pass = ? WHERE id = ? AND pass = ?').run(hashPassword(pw), u.id, u.pass);
+    u = db.prepare('SELECT * FROM users WHERE id = ?').get(u.id);
+  }
   startSession(ctx, u.id);
+  if (u.role !== 'member') {
+    guard.event('admin_login', ctx.req, { userId: u.id, keep: true, known_device: known });
+    if (!known && !match.old) guard.alert(u.id, 'new-device', 'Your admin account was opened on a new device. If it wasn’t you, change your password.', 'فُتح حسابك الإشرافي على جهاز جديد. إن لم تكن أنت، فغيّر كلمة المرور.');
+  }
   return { ok: true };
 });
 
@@ -257,6 +289,8 @@ route('POST', '/api/logout', (ctx) => {
 
 route('GET', '/api/me', (ctx) => {
   const u = need(ctx);
+  // Members who signed in before devices were remembered get their mark here, so an attack on their account can't shut them out.
+  if (!knownDevice(ctx.req, u)) ctx.res.setHeader('Set-Cookie', deviceCookie(ctx.req, u));
   const me = selfUser(u);
   // Celebrations not yet shown: new awards and levels reached since the last visit.
   const newAwards = db.prepare(`SELECT ua.id, a.name_en, a.name_ar, a.icon, a.color FROM user_awards ua JOIN awards a ON a.id = ua.award_id
@@ -289,17 +323,18 @@ route('PATCH', '/api/me', (ctx) => {
 route('POST', '/api/me/password', (ctx) => {
   const u = need(ctx);
   confirmPassword(ctx, u, ctx.body.current);
-  if (typeof ctx.body.password !== 'string' || ctx.body.password.length < 8 || ctx.body.password.length > MAX_PASSWORD) bad('weak_password');
+  checkNewPassword(ctx.body.password, u);
   return tx(() => {
     db.prepare('UPDATE users SET pass = ? WHERE id = ?').run(hashPassword(ctx.body.password), u.id);
     // Sign out every other device; this one stays signed in.
     db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?').run(u.id, sha(sessionToken(ctx.req)));
     L.audit(db, u.id, 'account.password_change', `user:${u.id}`, {});
+    ctx.res.setHeader('Set-Cookie', deviceCookie(ctx.req, db.prepare('SELECT * FROM users WHERE id = ?').get(u.id)));
     return { ok: true };
   })();
 });
 route('POST', '/api/me/avatar', { raw: true }, (ctx) => {
-  const u = need(ctx);
+  const u = need(ctx); guard.take('avatar', u.id, 30);
   const url = saveImage(ctx.raw);
   db.prepare('UPDATE users SET avatar = ? WHERE id = ?').run(url, u.id);
   removeUpload(u.avatar);
@@ -382,7 +417,7 @@ route('GET', '/api/awards', (ctx) => {
 });
 
 // ===== Meetings & booking =====
-const sessions = require('./booking')({ route, db, tx, need, needArea, bad, forbid, notFound, L, now, int });
+const sessions = require('./booking')({ route, db, tx, need, needArea, bad, forbid, notFound, L, now, int, guard });
 const { meetingOut } = sessions;
 
 route('GET', '/api/meetings', (ctx) => {
@@ -437,7 +472,7 @@ route('GET', '/api/my/referrals', (ctx) => {
 });
 
 route('POST', '/api/my/invitations', (ctx) => {
-  const u = need(ctx);
+  const u = need(ctx); guard.take('invite', u.id, 60);
   const name = str(ctx.body.name, 80, 'name', { required: true });
   const contact = str(ctx.body.contact, 120, 'contact', { required: true });
   const norm = L.normContact(contact);
@@ -716,21 +751,27 @@ route('PATCH', '/api/admin/members/:id', (ctx) => {
   if (t.role === 'admin' && a.role !== 'super_admin') forbid();
   const status = ctx.body.status;
   if (!['active', 'deactivated'].includes(status)) bad('invalid_status');
-  db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, t.id);
-  if (status === 'deactivated') db.prepare('DELETE FROM sessions WHERE user_id = ?').run(t.id);
-  L.audit(db, a.id, `member.${status === 'active' ? 'activate' : 'deactivate'}`, `user:${t.id}`, {});
-  return { ok: true };
+  return tx(() => {
+    db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, t.id);
+    if (status === 'deactivated') db.prepare('DELETE FROM sessions WHERE user_id = ?').run(t.id);
+    L.audit(db, a.id, `member.${status === 'active' ? 'activate' : 'deactivate'}`, `user:${t.id}`, {});
+    return { ok: true };
+  })();
 });
 route('POST', '/api/admin/members/:id/reset-password', (ctx) => {
   const a = needArea(ctx, 'members');
   const t = db.prepare('SELECT * FROM users WHERE id = ?').get(int(ctx.params.id, 'id'));
   if (!t) notFound();
   if (t.role === 'super_admin' || (t.role === 'admin' && a.role !== 'super_admin')) forbid();
-  const temp = crypto.randomBytes(6).toString('base64url');
-  db.prepare('UPDATE users SET pass = ? WHERE id = ?').run(hashPassword(temp), t.id);
-  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(t.id);
-  L.audit(db, a.id, 'member.reset_password', `user:${t.id}`, {});
-  return { temporary_password: temp };
+  const temp = crypto.randomBytes(9).toString('base64url'), pass = hashPassword(temp);
+  return tx(() => {
+    db.prepare('UPDATE users SET pass = ? WHERE id = ?').run(pass, t.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(t.id);
+    fails.delete(failKeys(ctx.req, t.email)[2][1]); // their devices are no longer known: the new password must work even during an attack
+    L.audit(db, a.id, 'member.reset_password', `user:${t.id}`, {});
+    L.notify(db, t.id, 'admin', 'An admin gave you a temporary password. Choose your own in your profile.', 'أعطاك أحد المشرفين كلمة مرور مؤقتة. اختر كلمة مرورك من ملفك.', '#/profile');
+    return { temporary_password: temp };
+  })();
 });
 route('POST', '/api/admin/members/:id/reset-photo', (ctx) => {
   const a = needArea(ctx, 'members');
@@ -751,10 +792,12 @@ route('POST', '/api/admin/members/:id/role', (ctx) => {
   if (!['admin', 'member'].includes(role)) bad('invalid_role');
   if (role === 'admin' && ctx.body.areas !== undefined && !Array.isArray(ctx.body.areas)) bad('invalid_areas');
   const areas = role === 'admin' ? [...new Set((ctx.body.areas || []).filter(x => AREAS.includes(x)))] : [];
+  return tx(() => {
   db.prepare('UPDATE users SET role = ?, areas = ? WHERE id = ?').run(role, JSON.stringify(areas), t.id);
   L.audit(db, s.id, t.role === role ? 'admin.areas' : (role === 'admin' ? 'admin.appoint' : 'admin.remove'), `user:${t.id}`, { areas });
   L.notify(db, t.id, 'admin', role === 'admin' ? 'You are now a club admin.' : 'Your admin access was removed.', role === 'admin' ? 'أصبحت مشرفاً في النادي.' : 'تمت إزالة صلاحيات الإشراف.', '#/');
   return { ok: true };
+  })();
 });
 route('POST', '/api/admin/transfer', (ctx) => {
   const s = needSuper(ctx);
@@ -1047,6 +1090,8 @@ route('GET', '/api/polls/:id', (ctx) => {
   return Object.assign(pollOut(p, ctx.user, deviceId(ctx.req)), { meeting: m });
 });
 route('POST', '/api/polls/:id/vote', (ctx) => {
+  // A guest is only known by their browser, so one address gets as many votes as a full hall, not more.
+  if (!ctx.user) guard.take('vote', `${int(ctx.params.id, 'id')} ${lineOfReq(ctx.req)}`, 150, 3600e3);
   return tx(() => {
     const p = db.prepare('SELECT * FROM polls WHERE id = ?').get(int(ctx.params.id, 'id'));
     if (!p || p.status === 'draft') notFound();
@@ -1211,7 +1256,7 @@ route('POST', '/api/admin/polls/:id/:action', (ctx) => {
 });
 
 // --- ميدان الحجة (arena) ---
-const arena = require('./arena')({ route, db, cloud, tx, need, bad, forbid, notFound, HttpError, L, now, str, int, deviceId, newDevice, ipOf });
+const arena = require('./arena')({ route, db, cloud, tx, need, bad, forbid, notFound, HttpError, L, now, str, int, deviceId, newDevice, ipOf, lineOfReq, guard });
 
 // --- Storage buckets: recordings, evidence, documents, reports, certificates ---
 const storage = require('./storage')({ route, db, cloud, tx, need, needSuper, bad, forbid, notFound, HttpError, L, now, str, int, csv, arena, DATA, UPLOADS });
@@ -1329,39 +1374,46 @@ function serveStatic(req, res, pathname) {
   if (cloud.on && file && pathname.startsWith('/uploads/')) { try { cloud.pull(file); } catch (e) { console.error(e); } }
   if (!file || !fs.existsSync(file) || !fs.statSync(file).isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
   const ext = path.extname(file);
+  if (ext === '.md') { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); } // developers' notes
   const type = MIME[ext] || (pathname.startsWith('/_blob/') ? 'image/png' : 'application/octet-stream');
   res.writeHead(200, { 'Content-Type': type, 'Cache-Control': pathname.startsWith('/uploads/') ? 'public, max-age=86400' : 'no-cache' });
-  fs.createReadStream(file).pipe(res);
+  pipeline(fs.createReadStream(file), res, () => {}); // a file removed meanwhile ends this answer, not the server
 }
 
 // ---------- main handler ----------
+// Whatever goes wrong while answering one visitor must never stop the server for the others.
 async function handle(req, res) {
+  try { return await answer(req, res); }
+  catch (e) { console.error(e); if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain' }); res.end(); }
+}
+async function answer(req, res) {
   // A malformed address must never throw out of here: that would stop the whole server.
   let url, pathname;
   try { url = new URL('http://localhost' + req.url); pathname = decodeURIComponent(url.pathname); if (pathname.includes('\0')) throw new Error(); }
   catch { res.writeHead(400, { 'Content-Type': 'text/plain' }); return res.end('Bad request'); }
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('Referrer-Policy', 'same-origin');
-  if (secure(req)) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+  for (const k in S.HEADERS) res.setHeader(k, S.HEADERS[k]);
+  if (secure(req)) res.setHeader('Strict-Transport-Security', S.HSTS);
   if (!url.pathname.startsWith('/api/')) {
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
     if (url.pathname.startsWith('/storage/')) {
       try { return storage.serve(req, res, url, currentUser(req)); }
       catch (e) { console.error(e); if (!res.headersSent) res.writeHead(500); return res.end(); }
     }
-    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'");
+    res.setHeader('Content-Security-Policy', S.CSP);
     return serveStatic(req, res, pathname);
   }
+  res.setHeader('Content-Security-Policy', S.API_CSP);
+  let ctx;
   const send = (status, obj) => { if (res.headersSent) return res.end(); if (status === 413) res.setHeader('Connection', 'close'); res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
   try {
     // Mutating requests must come from this app (blocks cross-site form posts).
-    if (req.method !== 'GET' && req.headers['x-club'] !== '1') throw new HttpError(403, 'bad_origin');
+    if (req.method !== 'GET' && (req.headers['x-club'] !== '1' || req.headers['sec-fetch-site'] === 'cross-site')) throw new HttpError(403, 'bad_origin');
     const r = routes.find(x => x.method === req.method && x.re.test(url.pathname));
     if (!r) throw new HttpError(404, 'not_found');
     const params = {}; const m = r.re.exec(url.pathname); r.keys.forEach((k, i) => params[k] = decodeURIComponent(m[i + 1]));
-    const ctx = { req, res, params, query: url.searchParams, user: currentUser(req), body: {} };
+    ctx = { req, res, params, query: url.searchParams, user: currentUser(req), body: {} };
     if (cloud.on) jobs();
+    if (req.method !== 'GET') guard.ceiling(req, ctx.user);
     if (r.opts.stream) return await r.handler(ctx);
     if (r.opts.raw) ctx.raw = await readBody(req, r.opts.limit || MAX_IMAGE);
     else if (req.method !== 'GET') {
@@ -1376,11 +1428,16 @@ async function handle(req, res) {
     }
     send(200, out ?? { ok: true });
   } catch (e) {
+    // Somebody signed in trying a door that isn't theirs (files keep their own record of this).
+    if (e instanceof HttpError && e.status === 403 && e.code === 'forbidden' && ctx?.user && !url.pathname.startsWith('/api/storage/')) {
+      try { guard.take('denied', ctx.user.id, 20); guard.event('denied', req, { userId: ctx.user.id, keep: true, tried: `${req.method} ${url.pathname.slice(0, 80)}` }); } catch (x) { if (!(x instanceof HttpError)) console.error(x); }
+    }
     if (e instanceof HttpError) return send(e.status, { error: e.code, message: e.message !== e.code ? e.message : undefined });
     if (/UNIQUE constraint/.test(e.message)) return send(409, { error: 'conflict' });
     if (/FOREIGN KEY constraint/.test(e.message)) return send(400, { error: 'invalid_reference' });
-    console.error(e);
-    send(500, { error: 'server_error' });
+    const ref = crypto.randomBytes(4).toString('hex'); // ties what the visitor saw to the line in the log
+    console.error('error', ref, req.method, url.pathname, e);
+    send(500, { error: 'server_error', ref });
   }
 }
 

@@ -1,5 +1,6 @@
 // The one function on Vercel: everything that isn't a plain page or picture (see vercel.json).
-const closed = (res, message) => { res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ error: 'server_error', message })); };
+// Visitors only learn that it is closed; the reason is in the function's log on Vercel.
+const closed = (res, why) => { if (why) console.error('closed:', why); res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify({ error: 'server_error', message: 'The site is not available right now. The owner can see why in the Vercel log.' })); };
 // Says which kind of problem it is, never the values themselves.
 const reason = e => e.code === 'ERR_INVALID_URL' ? 'SUPABASE_DB_URL is not a complete database address.'
   : e.code === 'MODULE_NOT_FOUND' ? 'A part of the server is missing from this deployment.'

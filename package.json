@@ -7,7 +7,8 @@
   },
   "scripts": {
     "start": "node server/server.js",
-    "test": "node tests/journey.mjs && node tests/arena.mjs && node tests/audit.mjs && node tests/storage.mjs"
+    "test": "node tests/journey.mjs && node tests/sessions.mjs && node tests/arena.mjs && node tests/audit.mjs && node tests/storage.mjs && node tests/hosting.mjs && node tests/security.mjs",
+    "security": "npm audit && npm audit signatures && node tests/security.mjs"
   },
   "dependencies": {
     "pg": "8.23.1"
