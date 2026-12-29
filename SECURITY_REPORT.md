@@ -1,7 +1,7 @@
 # Security report: نادي صناع الحجة
 
 Audit and hardening against OWASP Top 10:2025. Date: 29 December 2026.
-Code audited: `main` at `31d7ea8` (the live version). Fixes: branch `security-hardening`, **not deployed**.
+Code audited: `main` at `31d7ea8` (the live version). Fixes: `c185ac7`, **published on 29 December 2026** after a backup.
 
 This report does not say the site is "fully secure"; no test can show that. It says what was checked, how, what was fixed, and what remains.
 
@@ -119,7 +119,8 @@ Run on 29 December 2026 on throwaway databases, after the last code change.
 - **Before the fixes**, the attack suite gave 43 passed and 34 failed on the live version's code.
 - **The 7 storage failures** are tests that damage, remove or back up files on a disk. On Postgres the files are in the database, so these tests do not fit it. The live version's code fails the same 7 when run the same way.
 - **In a browser**: before the re-audit fixes, 30 pages opened without a script-policy error and looked the same. The re-audit fixes changed no page that members use, so this was not repeated.
-- **Not tested**: the new version on Vercel itself, a real phone scanning the session codes, and heavy traffic.
+- **On the live site after publishing**: headers, public pages, refusals and member data were checked without signing in.
+- **Not tested**: signing in on the live site with the new version, a real phone scanning the session codes, and heavy traffic.
 
 ## 5. Remaining risks
 
