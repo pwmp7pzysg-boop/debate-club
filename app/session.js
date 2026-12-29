@@ -26,13 +26,14 @@ const shortDay = d => fmtDate(d, { weekday: 'long', day: 'numeric', month: 'long
 export const when = m => html`${shortDay(m.date)}${time(m)}${m.venue ? html` · ${m.venue}` : ''}`;
 export const dateBox = m => html`<span class="datebox" aria-hidden="true"><b>${fmtDate(m.date, { day: 'numeric' }).replace(/\D/g, '')}</b><span>${fmtDate(m.date, { month: 'short' })}</span></span>`;
 
+const waits = r => ['moderator', 'coordinator'].includes(r.card) && r.status === 'confirmed' && !r.verified; // booked, but its tools open once an admin approves
 async function booked(id) {
   const m = await api('/meetings/' + id); if (!m.my) return;
   // The booking also sent this member a notification.
   state.me.unread = (state.me.unread || 0) + 1; window.dispatchEvent(new Event('club:bell'));
   const box = modal(html`<div class="booked"><span class="booked-ic">${icon('check')}</span><h2>${t('s.booked')}</h2>
     <p class="booked-role">${tx(m.my)}</p><p class="muted">${tx(m, 'title')}<br>${when(m)}</p>
-    ${m.my.team ? html`<p>${teamPill(m.my.team)}</p>` : m.my.card === 'debater' ? html`<p>${t('s.teams_later')}</p>` : ''}
+    ${m.my.team ? html`<p>${teamPill(m.my.team)}</p>` : m.my.card === 'debater' ? html`<p>${t('s.teams_later')}</p>` : ''}${waits(m.my) ? html`<p>${t('s.need_ok')}</p>` : ''}
     <button class="btn primary block" data-ok>${t('s.done')}</button></div>`);
   $('[data-ok]', box.el).onclick = box.close;
 }
@@ -65,6 +66,7 @@ function myBooking(m, { title = true } = {}) {
   return html`<div class="mybook"><span class="rrow-ic">${roleIcon(r.card)}</span>
     <div><h3>${tx(r)} ${state$} ${r.team ? teamPill(r.team) : r.card === 'debater' && m.upcoming ? html`<span class="pill">${t('s.teams_wait')}</span>` : ''}</h3>
       <p>${title ? html`<a href="#/book/${m.id}">${tx(m, 'title')}</a> · ` : ''}${when(m)}</p>
+      ${m.upcoming && waits(r) ? html`<p>${t('s.need_ok')}</p>` : ''}
       ${m.upcoming && r.status !== 'completed' && !r.can_cancel ? html`<p>${t('s.too_late')}</p>` : ''}</div>
     <div class="row">${r.team ? html`<a class="btn ghost sm" href="#/teams/${m.id}">${t('s.see_teams')}</a>` : ''}${title ? html`<a class="btn ghost sm" href="#/book/${m.id}">${t('s.manage')}</a>` : ''}
       ${r.can_cancel && r.status !== 'completed' ? html`<button class="btn text sm" data-cancel="${r.booking_id}">${t('book.cancel')}</button>` : ''}</div></div>`;
@@ -73,7 +75,7 @@ function myBooking(m, { title = true } = {}) {
 // What this member's role gives them to do, in one place. The server checks every one of these again.
 export function roleTool(m) {
   const k = m.my && m.my.card;
-  if (k === 'moderator') return ['#/book/' + m.id, 'flag', t('run.title'), t('tools.run_d')];
+  if (k === 'moderator') return ['#/book/' + m.id, 'flag', t('run.title'), waits(m.my) ? t('s.need_ok') : t('tools.run_d')];
   if (k === 'coordinator') return ['#/timer', 'timer', t('nav.timer'), t('tools.timer_you')];
   if (k === 'vote_counter') return [(m.can_count_votes ? '#/voting/' : '#/vote/') + m.id, 'vote', t('vote.title'), m.can_count_votes ? t('tools.vote_you') : t('tools.vote_wait')];
   if (k === 'lightning_leader') return ['/arena/#/new?format=quick', 'zap', t('tools.quick'), t('tools.quick_you')];

@@ -61,6 +61,8 @@ Open <http://localhost:8000> in Safari. **The first account created becomes the 
 
 **Vote counter.** On the day, once approved, عداد الأصوات can open and close that session's votes and show the codes, without seeing the count.
 
+**Approval for key roles.** مدير الجلسة and منسق الوقت are booked in one tap, but their powers wait until a Bookings admin presses “Approve role”. Only the club owner can approve an admin for them. Bookings admins are reminded the day before and on the day; on Vercel a daily visit to `/api/health` at 8 in the morning (Kuwait) sends these. Until a timekeeper is approved, nobody can see or publish the votes.
+
 **Secret count.** Only the member holding the timekeeper booking (منسق الوقت) for that session sees its votes, from the session day on, and only they can publish them. Nobody else gets the count from the server before that, admins and the club owner included. With no timekeeper booked, nobody can see or publish it.
 
 **Standing in for the president.** On the day, the session manager can take this on for that session: they can prepare, open and close its votes. It gives no other admin rights, and the club owner is told.

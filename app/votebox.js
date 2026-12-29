@@ -1,5 +1,5 @@
 // The session's votes on one page: pick the day on the calendar, then each part of the session has its own names and its own code, shown when that part ends.
-// The count is shown only to the member who booked timekeeper for that session; the server sends it to nobody else.
+// The count is shown only to the approved timekeeper for that session; the server sends it to nobody else.
 import { api, state, t, tx, L, html, raw, icon, num, locale, fmtDay, toast, act, loading, empty, can, confirmBox } from './core.js';
 import { mount, pollResultBlock } from './pages.js';
 import { qrSvg } from './qr.js';
@@ -67,7 +67,7 @@ export async function voteBox(el, id) {
           <datalist id="vbPeople">${people.map(p => html`<option value="${p.name}"></option>`)}</datalist>${d.votes.map(part)}</section>` : ''}
       </div>
       ${d ? results() : ''}
-      ${d && !d.can_see ? html`<p class="note">${icon('lock')}<span>${d.timekeeper ? t('vb.secret', { name: d.timekeeper }) : t('vb.no_keeper')}</span></p>` : ''}`);
+      ${d && !d.can_see ? html`<p class="note">${icon('lock')}<span>${d.timekeeper ? t('vb.secret', { name: d.timekeeper }) : t(d.timekeeper_waiting ? 'vb.keeper_waits' : 'vb.no_keeper')}</span></p>` : ''}`);
   }
 
   // Full screen for the hall: the code of the part that has just ended, under its own title. No counts here.

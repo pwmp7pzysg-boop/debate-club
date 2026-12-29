@@ -415,6 +415,14 @@ h3.sub { margin-top: var(--space-5); }
 .tbl tr.dim { opacity: .6; }
 .tbl .acts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .tbl .acts select { width: auto; min-height: 36px; font-size: 14px; max-width: 200px; }
+/* Bookings on a phone: each one is a block with its buttons on their own line, so none is cut off at the edge. */
+@media (max-width: 640px) {
+  .tbl.stackt thead { display: none; }
+  .tbl.stackt tr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .tbl.stackt td { padding: 0; border: 0; }
+  .tbl.stackt .acts { flex-basis: 100%; }
+  .tbl.stackt .acts:empty { display: none; }
+}
 .alloc tr { border-inline-start: 4px solid var(--gc); }
 .alloc td:first-child { border-inline-start: 4px solid var(--gc); }
 

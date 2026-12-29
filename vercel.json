@@ -83,5 +83,11 @@
       ]
     }
   ],
-  "installCommand": "npm ci --ignore-scripts"
+  "installCommand": "npm ci --ignore-scripts",
+  "crons": [
+    {
+      "path": "/api/health",
+      "schedule": "0 5 * * *"
+    }
+  ]
 }

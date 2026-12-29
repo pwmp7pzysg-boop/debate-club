@@ -36,6 +36,8 @@ const NAMES = ['d1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'j1', 'j2', 'j3', 'j4',
 const see = async (m, c = owner) => (await c.get('/meetings/' + m)).body;
 const card = (m, k) => m.cards.find(c => c.key === k);
 const book = (c, m, role) => c.post(`/meetings/${m}/book`, { role });
+const bookingOf = (n, m) => sql("SELECT id FROM bookings WHERE user_id = ? AND meeting_id = ? AND status = 'confirmed'", ID[n], m)[0].id;
+const approve = (n, m, by = owner) => by.post(`/admin/bookings/${bookingOf(n, m)}/approve`);
 const newMeeting = async (n = 0, more = {}) => (await owner.post('/admin/meetings', { title_ar: 'جلسة', title_en: 'Session', date: day(n), time: '23:59', venue: 'القاعة', ...more })).body.id;
 
 try {
@@ -84,6 +86,8 @@ try {
   sql("UPDATE meetings SET date = ?, booking_open = 1 WHERE id = ?", day(-1), F); ok((await book(P.d1, F, 'judge')).error === 'meeting_closed', 'and so is a past session');
 
   console.log('\n4. Judging panel');
+  if (!sql("SELECT 1 x FROM bookings WHERE user_id = ? AND meeting_id = ? AND status = 'confirmed'", ID.mod, M).length) throw new Error('mod has no booking');
+  await approve('mod', M);
   await book(P.j1, M, 'judge'); await book(P.j2, M, 'judge');
   const cr = await Promise.all(['j3', 'j4'].map(n => book(P[n], M, 'chief_judge')));
   ok(cr.filter(r => r.status === 200).length === 1 && cr.some(r => ['role_full', 'role_taken'].includes(r.error)), 'one chief judge, even when two ask at once', cr.map(r => r.error || r.status));
@@ -140,11 +144,11 @@ try {
   const made = (await P.mod.post(`/meetings/${M}/votes`, NM)).body, ids = made.votes?.map(v => v.poll.id); ok(ids?.length === 3 && made.votes.map(v => v.kind).join() === 'best,quick,team', 'they can create the session’s votes');
   ok((await P.mod.post(`/admin/polls/${ids[0]}/open`)).status === 200 && (await P.mod.post(`/admin/polls/${ids[0]}/close`)).status === 200 && (await P.mod.post(`/admin/polls/${ids[0]}/publish`)).status === 403 && !(await P.mod.get(`/meetings/${M}/polls`)).body.some(p => p.results), 'open and close, without seeing the count or announcing it');
   ok((await P.mod.post(`/admin/polls/${ids[0]}/grant`)).status === 403 && (await P.mod.get('/admin/overview')).status === 403 && (await P.mod.post('/admin/points', { userId: ID.mod, amount: 5, reason: 'x' })).status === 403 && (await P.mod.post(`/admin/bookings/${pb}/approve`)).status === 403, 'but not awards, points, bookings or the admin area');
-  const O = await newMeeting(0); await book(P.mod2, O, 'moderator'); await P.mod2.post(`/meetings/${O}/acting`, { on: true });
+  const O = await newMeeting(0); await book(P.mod2, O, 'moderator'); await approve('mod2', O); await P.mod2.post(`/meetings/${O}/acting`, { on: true });
   ok((await P.mod2.post(`/admin/polls/${ids[1]}/open`)).status === 403 && (await P.mod.post(`/meetings/${O}/votes`, NM)).status === 403 && (await P.mod.post(`/meetings/${O}/teams/draw`)).status === 403, 'and only in their own session');
   const mb = sql("SELECT id FROM bookings WHERE user_id = ? AND meeting_id = ? AND status = 'confirmed'", ID.mod2, O)[0].id; await P.mod2.post(`/bookings/${mb}/cancel`);
   ok((await P.mod2.post(`/meetings/${O}/votes`, NM)).status === 403 && !(await see(O)).acting, 'giving up the role ends it at once');
-  const T = await newMeeting(3); await book(P.mod2, T, 'moderator'); ok((await P.mod2.post(`/meetings/${T}/acting`, { on: true })).error === 'acting_not_today', 'not before the day');
+  const T = await newMeeting(3); await book(P.mod2, T, 'moderator'); await approve('mod2', T); ok((await P.mod2.post(`/meetings/${T}/acting`, { on: true })).error === 'acting_not_today', 'not before the day');
 
   console.log('\n6b. Judges’ decision and vote counting');
   const V = `/meetings/${M}/verdict`, win = { winner: 'prop', bestUserId: last.prop[0].id, reason: 'حجج أوضح' };
@@ -167,6 +171,52 @@ try {
   ok((await P.x1.post(`/admin/polls/${ids[1]}/open`)).status === 200 && !(await P.x1.get(`/meetings/${M}/polls`)).body.find(p => p.id === ids[1]).results && !(await P.d1.get(`/meetings/${M}/polls`)).body.find(p => p.id === ids[1]).results, 'then they open the votes, but nobody but the timekeeper sees the count');
   ok((await P.x1.post(`/admin/polls/${ids[1]}/close`)).status === 200 && (await P.x1.post(`/admin/polls/${ids[1]}/publish`)).status === 403, 'they close them, but don’t announce the result');
 
+  console.log('\n6b2. Session manager and timekeeper wait for approval');
+  { const K = await newMeeting(0), g = `/meetings/${K}/votes`, NM2 = { best: ['سالم', 'مريم'], open: true };
+    const told = async c => (await c.get('/notifications')).body.map(n => n.text_ar).join('|');
+    ok((await book(P.d4, K, 'coordinator')).status === 200 && (await book(P.d5, K, 'moderator')).status === 200, 'both are still booked in one tap');
+    ok((await see(K, P.d4)).my.verified === false && (await see(K, P.d5)).my.verified === false, 'and marked as waiting');
+    ok(/بانتظار الاعتماد/.test(await told(owner)), 'the admins are told that somebody waits');
+    const made = (await owner.post(g, NM2)).body, poll = made.votes[0].poll; await P.d1.post(`/polls/${poll.id}/vote`, { optionId: poll.options[0].id });
+    const tries = [await P.d4.get(g), await P.d4.post(g, NM2), await P.d4.post(`/admin/polls/${poll.id}/close`), await P.d4.post(`/admin/polls/${poll.id}/publish`)];
+    ok(tries.every(x => x.status === 403), 'an unapproved timekeeper is refused at every address of the votes', tries.map(x => x.status));
+    ok(!/"results"|"winners"|"votes":[0-9]/.test(JSON.stringify([(await P.d4.get(`/polls/${poll.id}`)).body, (await P.d4.get(`/meetings/${K}/polls`)).body])) && !(await see(K, P.d4)).can_see_votes, 'and no page gives them the count');
+    ok(made.timekeeper === null && made.timekeeper_waiting === true, 'the voting page says that the timekeeper is waiting');
+    await owner.post(`/admin/polls/${poll.id}/close`);
+    ok((await owner.post(`/admin/polls/${poll.id}/publish`)).status === 403 && !(await owner.get(`/polls/${poll.id}`)).body.results, 'with nobody approved, not even the owner sees or announces the result');
+    const runs = [await P.d5.post(`/meetings/${K}/teams/draw`), await P.d5.post(`/meetings/${K}/teams/publish`, {}), await P.d5.post(`/meetings/${K}/chief`, { bookingId: 1 }), await P.d5.post(`/meetings/${K}/booking`, { open: false }), await P.d5.post(`/meetings/${K}/acting`, { on: true })];
+    ok(runs.every(x => x.status === 403) && !(await see(K, P.d5)).can_run && !(await see(K, P.d5)).is_manager, 'an unapproved session manager can run nothing', runs.map(x => x.status));
+    ok((await P.d4.post(`/admin/bookings/${bookingOf('d4', K)}/approve`)).status === 403, 'members can’t approve themselves');
+    ok((await approve('d4', K)).status === 200 && (await approve('d5', K)).status === 200 && /تم اعتماد دورك/.test(await told(P.d4)), 'an admin approves, and the member is told');
+    ok((await P.d4.get(g)).body.votes[0].poll.results.total === 1 && (await P.d4.post(`/admin/polls/${poll.id}/publish`)).status === 200, 'then the timekeeper sees the count and announces it');
+    ok((await see(K, P.d5)).can_run && (await P.d5.post(`/meetings/${K}/acting`, { on: true })).status === 200, 'and the session manager can run the session');
+    // Two admins of bookings, who might approve themselves or each other.
+    const H = await newMeeting(0), H2 = await newMeeting(0);
+    await owner.post(`/admin/members/${ID.helper}/role`, { role: 'admin', areas: ['bookings', 'voting'] }); await owner.post(`/admin/members/${ID.j4}/role`, { role: 'admin', areas: ['bookings'] });
+    await book(P.helper, H, 'coordinator'); const hb = bookingOf('helper', H);
+    ok((await see(H, P.helper)).my.verified === false && !(await see(H, P.helper)).can_see_votes, 'an admin who books timekeeper waits too');
+    const self = [await P.helper.post(`/admin/bookings/${hb}/approve`), await P.j4.post(`/admin/bookings/${hb}/approve`), await P.j4.post(`/admin/bookings/${hb}/complete`)];
+    ok(self.every(x => x.error === 'owner_approves'), 'they can’t approve themselves, and neither can another admin, by any button', self.map(x => x.error || x.status));
+    const place = sql("SELECT id FROM meeting_roles WHERE meeting_id = ? AND role_key = 'coordinator'", H2)[0].id;
+    ok((await P.helper.post(`/admin/meeting-roles/${place}/assign`, { userId: ID.helper })).error === 'owner_approves' && (await P.j4.post(`/admin/meeting-roles/${place}/assign`, { userId: ID.helper })).error === 'owner_approves', 'nor be assigned to the role by an admin');
+    ok((await P.helper.post(`/admin/meeting-roles/${place}/assign`, { userId: ID.d6 })).status === 200 && (await see(H2, P.d6)).can_see_votes, 'they can still assign an ordinary member');
+    ok((await owner.post(`/admin/bookings/${hb}/approve`)).status === 200 && (await see(H, P.helper)).can_see_votes, 'the owner can approve an admin');
+    await book(owner, H, 'moderator'); ok((await see(H, owner)).my.verified === true, 'the owner’s own booking needs nobody');
+    // Reminders: a fresh start of the server does the same work as the morning visit.
+    const R0 = await newMeeting(0), R1 = await newMeeting(1), R3 = await newMeeting(3), RA = await newMeeting(1), RN = await newMeeting(0);
+    await book(P.d7, R0, 'coordinator'); await book(P.d7, R1, 'coordinator'); await book(P.d7, R3, 'coordinator'); await book(P.d7, RN, 'moderator'); await book(P.helper, R1, 'moderator'); await book(P.d6, RA, 'coordinator'); await approve('d6', RA);
+    const old = new Date(Date.now() - 3 * 864e5).toISOString(); for (const [n, x] of [['d7', R0], ['d7', R1], ['d7', R3], ['helper', R1], ['d6', RA]]) sql('UPDATE bookings SET created_at = ? WHERE id = ?', old, bookingOf(n, x));
+    const got = uid => sql("SELECT dedupe, text_ar FROM notifications WHERE user_id = ? AND dedupe LIKE 'approve:%'", uid), idOf = (n, x) => bookingOf(n, x);
+    const oid = (await owner.get('/me')).body.id;
+    await stop(); await start(); await new Promise(r => setTimeout(r, 300)); await stop(); await start(); await new Promise(r => setTimeout(r, 300));
+    const o = got(oid), has = (list, id) => list.filter(x => x.dedupe.startsWith(`approve:${id}:`)).length;
+    ok(has(o, idOf('d7', R0)) === 1 && has(o, idOf('d7', R1)) === 1, 'one reminder on the day and one the day before, never two in a day', o.length);
+    ok(o.some(x => /اليوم/.test(x.text_ar)) && o.some(x => /غداً/.test(x.text_ar)), 'and they say which');
+    ok(!has(o, idOf('d7', R3)) && !has(o, idOf('d6', RA)) && !has(o, idOf('d7', RN)), 'none for later sessions, approved roles, or a booking made today');
+    ok(has(o, idOf('helper', R1)) === 1 && !has(got(ID.helper), idOf('helper', R1)) && !has(got(ID.j4), idOf('helper', R1)) && has(got(ID.j4), idOf('d7', R1)) === 1, 'admins are reminded only of roles they can approve');
+    ok(!got(ID.d7).length && !got(ID.x1).length, 'members get none of these');
+    await owner.post(`/admin/members/${ID.helper}/role`, { role: 'admin', areas: ['points'] }); await owner.post(`/admin/members/${ID.j4}/role`, { role: 'member', areas: [] }); }
+
   console.log('\n6d. Secret count: the timekeeper only');
   { const Q = await newMeeting(0), g = `/meetings/${Q}/votes`, st = b => b.votes.map(v => v.kind + ':' + (v.poll ? v.poll.status : '-')).join(), two = ['سارة', 'نورة'];
     let r = await owner.post(g, { best: two, team: ['الموالاة', 'المعارضة'] }); ok(r.status === 200 && st(r.body) === 'best:draft,quick:-,team:draft', 'names can be saved before any code opens', st(r.body));
@@ -176,6 +226,7 @@ try {
     ok(st(r.body) === 'best:open,quick:open,team:open' && new Set(v.map(x => x.poll.id)).size === 3 && new Set(v.map(x => x.title_ar)).size === 3, 'three parts, three codes, three titles', st(r.body)); }
   { const V1 = await newMeeting(0), V2 = await newMeeting(0), F = await newMeeting(4), g = `/meetings/${V1}/votes`, OPEN = { ...NM, open: true };
     await book(P.d2, V1, 'coordinator'); await book(P.d3, V2, 'coordinator'); await book(P.d2, F, 'coordinator');
+    await approve('d2', V1); await approve('d3', V2); await approve('d2', F);
     ok((await P.d1.get(g)).status === 403 && (await anon.get(g)).status === 401 && (await P.d3.post(g, OPEN)).status === 403, 'members, visitors and another session’s timekeeper can’t open the page');
     ok((await P.d2.get(`/meetings/${F}/votes`)).status === 403 && !(await see(F, P.d2)).can_see_votes, 'nor the timekeeper before the day');
     const r = (await P.d2.post(g, OPEN)).body, [b, q, tm] = r.votes.map(v => v.poll); ok(r.can_see && [b, q, tm].every(p => p.status === 'open' && p.allow_guests) && b.title_ar.includes('اليوم') && q.title_ar.includes('السريعة') && tm.title_ar === 'أفضل فريق', 'three votes open at once');

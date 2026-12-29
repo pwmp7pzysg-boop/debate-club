@@ -121,6 +121,10 @@ async function meetings(el, [id]) {
     f.onsubmit = async e => { e.preventDefault(); const r = await act($('button.primary', f), () => api('/admin/meetings', { method: 'POST', body: formData(f) }), t('saved')); if (r) { md.close(); location.hash = '#/admin/meetings/' + r.id; } };
   };
 }
+// The session manager and the timekeeper get their tools with this approval; for every other role it opens the private files.
+const keyRole = k => ['moderator', 'coordinator'].includes(k);
+const allowBtn = (key, id) => html`<button class="btn ${keyRole(key) ? 'primary' : 'ghost'} sm" data-b="approve" data-id="${id}">${t(keyRole(key) ? 'adm.approve_role' : 'adm.allow_files')}</button>`;
+const waitPill = (key, waiting) => waiting && keyRole(key) ? html` <span class="pill st-pending">${t('adm.needs_ok')}</span>` : '';
 async function meetingDetail(el, id) {
   const [m, polls] = await Promise.all([api('/meetings/' + id), api(`/meetings/${id}/polls`)]);
   const held = m.date <= new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);
@@ -129,13 +133,13 @@ async function meetingDetail(el, id) {
     const acts = [];
     if (can('bookings') && r.booking_id) {
       if (r.state === 'pending') acts.push(html`<button class="btn primary sm" data-b="approve" data-id="${r.booking_id}">${t('adm.approve')}</button><button class="btn ghost sm" data-b="reject" data-id="${r.booking_id}">${t('adm.reject')}</button>`);
-      if (r.state === 'confirmed' && r.verified === false) acts.push(html`<button class="btn ghost sm" data-b="approve" data-id="${r.booking_id}">${t('adm.allow_files')}</button>`);
+      if (r.state === 'confirmed' && r.verified === false) acts.push(allowBtn(r.role_key, r.booking_id));
       if (r.state === 'confirmed' && held) acts.push(html`<button class="btn primary sm" data-b="complete" data-id="${r.booking_id}">${icon('check')}${t('adm.complete')}</button><button class="btn ghost sm" data-b="no_show" data-id="${r.booking_id}">${t('adm.no_show')}</button>`);
       if (['pending', 'confirmed'].includes(r.state)) acts.push(html`<button class="btn ghost sm" data-b="cancel" data-id="${r.booking_id}">${t('adm.cancel_booking')}</button>`);
     }
     return html`<tr class="g-${r.grp}"><td><b>${tx(r)}</b>${/^(debater|judge|prop|opp)_\d$/.test(r.role_key) ? ' ' + num(r.role_key.slice(-1)) : ''}${r.points ? html` <small class="muted">+${num(r.points)}</small>` : ''}</td>
       <td>${r.state === 'fixed' ? html`<b>${r.fixed_name}</b>` : r.member ? html`<a class="ulink" href="#/u/${r.member.id}">${avatar(r.member, 26)}<span>${r.member.name}</span></a>` : html`<span class="muted">—</span>`}</td>
-      <td>${r.state === 'fixed' ? html`<span class="pill">${t('st.fixed')}</span>` : stPill(r.state)}</td>
+      <td>${r.state === 'fixed' ? html`<span class="pill">${t('st.fixed')}</span>` : stPill(r.state)}${waitPill(r.role_key, r.state === 'confirmed' && r.verified === false)}</td>
       <td class="acts">${acts}${can('bookings') && r.bookable && r.state !== 'completed' ? html`<select data-assign="${r.id}" aria-label="${t('adm.assign')}">${raw(String(opts).replace('>' + esc(t('adm.pick_member')) + '<', '>' + esc(r.member ? t('adm.reassign') : t('adm.assign')) + '<'))}</select>` : ''}</td></tr>`;
   };
   mount(el, html`<a class="back" href="#/admin/meetings">${icon('chevron', 'flip')}${t('adm.meetings')}</a>
@@ -146,7 +150,7 @@ async function meetingDetail(el, id) {
       ${m.status !== 'archived' ? html`<button class="btn ghost" data-st="archived">${t('adm.archive')}</button>` : html`<button class="btn ghost" data-st="scheduled">${t('adm.unarchive')}</button>`}` : ''}
       ${can('reports') ? html`<a class="btn ghost" href="/api/admin/export/meeting/${m.id}" download>${icon('download')}CSV</a>` : ''}</div></div>
   <section class="card"><h3>${t('adm.allocation')}</h3><p class="muted small">${held ? t('adm.complete_hint') : t('adm.complete_after')} ${t('adm.allow_files_hint')}</p>
-    <div class="tbl-wrap"><table class="tbl alloc"><thead><tr><th>${t('adm.role')}</th><th>${t('adm.member')}</th><th>${t('status')}</th><th></th></tr></thead><tbody>${m.roles.map(row)}</tbody></table></div></section>
+    <div class="tbl-wrap"><table class="tbl alloc stackt"><thead><tr><th>${t('adm.role')}</th><th>${t('adm.member')}</th><th>${t('status')}</th><th></th></tr></thead><tbody>${m.roles.map(row)}</tbody></table></div></section>
   <section class="card"><div class="row between"><h3>${icon('vote')}${t('vote.title')}</h3><div class="row">${can('voting') ? html`<a class="btn ghost sm" href="#/admin/voting/${m.id}">${t('vote.manage')}</a>` : ''}<a class="btn primary sm" href="#/reveal/${m.id}">${icon('trophy')}${t('vote.reveal')}</a></div></div>
     <p class="muted">${polls.length ? t('adm.polls_n', { n: num(polls.length) }) : t('vote.none')}</p></section>
   ${can('meetings') ? html`<section class="card"><div class="row between"><h3>${icon('image')}${t('hist.photos')}</h3><label class="btn ghost sm">${icon('camera')}${t('adm.add_photo')}<input type="file" id="photoIn" accept="image/png,image/jpeg,image/webp" hidden></label></div>
@@ -194,11 +198,11 @@ async function meetingDetail(el, id) {
 async function bookings(el, [status = 'confirmed']) {
   const list = await api('/admin/bookings' + (status === 'all' ? '' : '?status=' + status));
   mount(el, html`<div class="seg">${['confirmed', 'pending', 'completed', 'cancelled', 'rejected', 'no_show', 'all'].map(s => html`<a href="#/admin/bookings/${s}" class="${s === status ? 'on' : ''}">${s === 'all' ? t('all') : t('st.' + s)}</a>`)}</div>
-    ${list.length ? html`<div class="tbl-wrap"><table class="tbl"><thead><tr><th>${t('adm.member')}</th><th>${t('adm.role')}</th><th>${t('adm.meeting')}</th><th>${t('status')}</th><th></th></tr></thead><tbody>
+    ${list.length ? html`<div class="tbl-wrap"><table class="tbl stackt"><thead><tr><th>${t('adm.member')}</th><th>${t('adm.role')}</th><th>${t('adm.meeting')}</th><th>${t('status')}</th><th></th></tr></thead><tbody>
     ${list.map(b => html`<tr><td><a class="ulink" href="#/u/${b.user_id}">${avatar(b, 26)}<span>${b.name}</span></a></td><td>${tx(b)}</td><td><a href="#/admin/meetings/${b.meeting_id}">${L(b.title_en, b.title_ar)}</a><br><small class="muted">${fmtDate(b.date)}</small></td>
-      <td>${stPill(b.status)}<br><small class="muted">${ago(b.created_at)}</small></td>
+      <td>${stPill(b.status)}${waitPill(b.role_key, b.status === 'confirmed' && !b.verified)}<br><small class="muted">${ago(b.created_at)}</small></td>
       <td class="acts">${b.status === 'pending' ? html`<button class="btn primary sm" data-b="approve" data-id="${b.id}">${t('adm.approve')}</button><button class="btn ghost sm" data-b="reject" data-id="${b.id}">${t('adm.reject')}</button>` : ''}
-        ${b.status === 'confirmed' && !b.verified ? html`<button class="btn ghost sm" data-b="approve" data-id="${b.id}">${t('adm.allow_files')}</button>` : ''}
+        ${b.status === 'confirmed' && !b.verified ? allowBtn(b.role_key, b.id) : ''}
         ${b.status === 'confirmed' ? html`<button class="btn primary sm" data-b="complete" data-id="${b.id}">${t('adm.complete')}</button><button class="btn ghost sm" data-b="no_show" data-id="${b.id}">${t('adm.no_show')}</button><button class="btn ghost sm" data-b="cancel" data-id="${b.id}">${t('adm.cancel_booking')}</button>` : ''}</td></tr>`)}</tbody></table></div>` : empty(t('adm.no_bookings'))}`);
   $$('[data-b]', el).forEach(b => b.onclick = async () => {
     const a = b.dataset.b;

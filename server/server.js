@@ -678,12 +678,15 @@ route('POST', '/api/admin/bookings/:id/:action', (ctx) => {
     const b = bookingFor(int(ctx.params.id, 'id'));
     const set = (status) => db.prepare('UPDATE bookings SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?').run(status, u.id, now(), b.id);
     const verify = () => db.prepare('UPDATE bookings SET verified = 1 WHERE id = ?').run(b.id);
+    // Marking a role as done approves it too, so both are refused.
+    if (['approve', 'complete'].includes(action) && !b.verified && !sessions.canApprove(u, db.prepare('SELECT role FROM users WHERE id = ?').get(b.user_id), b.role_key)) bad('owner_approves');
     if (action === 'approve') {
-      // Bookings are confirmed at once; approving one lets its holder open the session's private files.
+      // Bookings are confirmed at once; approving one gives its holder the role's powers and the session's private files.
       if (b.status !== 'pending' && !(b.status === 'confirmed' && !b.verified)) bad('not_pending');
       if (b.meeting_status === 'archived') bad('meeting_closed');
       set('confirmed'); verify();
       if (b.status === 'pending') L.notify(db, b.user_id, 'booking', `Confirmed: you are ${b.name_en} at ${b.title_en} (${b.date}).`, `تم التأكيد: أنت ${b.name_ar} في ${b.title_ar} (${b.date}).`, `#/book/${b.meeting_id}`);
+      else if (sessions.KEY_ROLES.includes(b.role_key)) L.notify(db, b.user_id, 'booking', `Approved: your role as ${b.name_en} is ready (${b.title_en}, ${b.date}).`, `تم اعتماد دورك: ${b.name_ar} في ${b.title_ar} (${b.date}).`, `#/book/${b.meeting_id}`);
     } else if (action === 'reject') {
       if (b.status !== 'pending') bad('not_pending');
       set('rejected');
@@ -721,6 +724,7 @@ route('POST', '/api/admin/meeting-roles/:id/assign', (ctx) => {
     const no = sessions.assignRefusal(mr, mr.meeting_id); if (no) bad(no);
     const target = db.prepare("SELECT * FROM users WHERE id = ? AND status = 'active'").get(int(ctx.body.userId, 'userId'));
     if (!target) bad('invalid_user');
+    if (!sessions.canApprove(u, target, mr.role_key)) bad('owner_approves');
     const live = db.prepare("SELECT * FROM bookings WHERE meeting_role_id = ? AND status IN ('pending','confirmed','completed')").get(mr.id);
     if (live && live.status === 'completed') bad('already_completed');
     const other = db.prepare("SELECT b.id FROM bookings b WHERE b.meeting_id = ? AND b.user_id = ? AND b.status IN ('pending','confirmed','completed') AND b.meeting_role_id <> ?").get(mr.meeting_id, target.id, mr.id);
@@ -1153,7 +1157,7 @@ function votesOf(ctx) {
 }
 function votesOut(u, m) {
   const polls = db.prepare('SELECT * FROM polls WHERE meeting_id = ? AND kind IS NOT NULL ORDER BY id').all(m.id);
-  return { meeting: { id: m.id, title_en: m.title_en, title_ar: m.title_ar, date: m.date }, can_set: sessions.canSetVotes(u, m.id), can_see: sessions.canSeeVotes(u, m.id), timekeeper: sessions.timekeeperOf(m.id)?.name || null,
+  return { meeting: { id: m.id, title_en: m.title_en, title_ar: m.title_ar, date: m.date }, can_set: sessions.canSetVotes(u, m.id), can_see: sessions.canSeeVotes(u, m.id), timekeeper: sessions.timekeeperOf(m.id)?.name || null, timekeeper_waiting: !sessions.timekeeperOf(m.id) && !!sessions.bookedBy(m.id, 'coordinator'),
     booked: db.prepare(`SELECT u.name FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN role_types rt ON rt.key = mr.role_key JOIN users u ON u.id = b.user_id
       WHERE b.meeting_id = ? AND b.status IN ('confirmed','completed') AND rt.kind = 'speaker' ORDER BY rt.sort`).all(m.id).map(x => x.name),
     votes: VOTES.map(([kind, title_en, title_ar]) => { const p = polls.find(x => x.kind === kind); return { kind, title_en, title_ar, poll: p ? Object.assign(pollOut(p, u, null), { started: !!db.prepare('SELECT 1 FROM poll_votes WHERE poll_id = ?').get(p.id) }) : null }; }) };
@@ -1327,6 +1331,7 @@ route('GET', '/api/admin/export/points', { file: true }, (ctx) => {
 
 // ---------- reminders ----------
 function sendReminders() {
+  sessions.remindApprovals();
   const hours = Number(L.setting(db, 'reminder_hours')) || 24;
   const rows = db.prepare(`SELECT b.id, b.user_id, m.id AS meeting_id, m.title_en, m.title_ar, m.date, m.time, rt.name_en, rt.name_ar
     FROM bookings b JOIN meetings m ON m.id = b.meeting_id JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN role_types rt ON rt.key = mr.role_key
@@ -1340,6 +1345,7 @@ function sendReminders() {
 }
 
 // On Vercel nothing runs between visits, so the regular jobs run with a visit, at most every 10 minutes.
+// Vercel itself visits /api/health every morning ("crons" in vercel.json, 8 o'clock in Kuwait), so reminders go out on quiet days too.
 let lastJobs = 0;
 function jobs() {
   if (Date.now() - lastJobs < 600e3) return;

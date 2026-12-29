@@ -11,6 +11,9 @@ const cardOf = new Map(); for (const c of CARDS) for (const k of [...c.slots, ..
 const teamOf = key => PROP.includes(key) ? 'prop' : OPP.includes(key) ? 'opp' : null;
 const TEAM = { prop: ['the Proposition team', 'فريق الموالاة'], opp: ['the Opposition team', 'فريق المعارضة'] };
 
+// Booked in one tap like any other role, but their powers wait until an admin approves the person.
+const KEY_ROLES = ['moderator', 'coordinator'];
+
 module.exports = ({ route, db, tx, need, needArea, bad, forbid, notFound, L, now, int, guard }) => {
   const meetingRow = id => db.prepare('SELECT * FROM meetings WHERE id = ?').get(int(id, 'id')) || notFound();
   const drawRow = mid => db.prepare('SELECT * FROM team_draws WHERE meeting_id = ?').get(mid);
@@ -28,9 +31,14 @@ module.exports = ({ route, db, tx, need, needArea, bad, forbid, notFound, L, now
     return { taken, free: mine.filter(r => !r.booking_id && pool.includes(r.role_key)).slice(0, Math.max(0, card.cap - taken.length)) };
   }
 
-  const managerOf = mid => db.prepare(`SELECT b.id, b.user_id, u.name FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN users u ON u.id = b.user_id
-    WHERE b.meeting_id = ? AND mr.role_key = 'moderator' AND b.status IN ('confirmed','completed') AND u.status = 'active'`).get(mid);
-  // The session manager runs their own session; admins of bookings can run any.
+  // Whoever booked a key role, approved or not. It gives no powers: use managerOf and timekeeperOf for those.
+  const bookedBy = (mid, key) => db.prepare(`SELECT b.id, b.user_id, b.verified, u.name FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN users u ON u.id = b.user_id
+    WHERE b.meeting_id = ? AND mr.role_key = ? AND b.status IN ('confirmed','completed') AND u.status = 'active'`).get(mid, key);
+  const approved = (mid, key) => { const b = bookedBy(mid, key); return b && b.verified ? b : undefined; };
+  const managerOf = mid => approved(mid, 'moderator');
+  // An admin holding one of these roles is approved by the club owner only, so that no admin can approve themselves or one another.
+  const canApprove = (actor, target, roleKey) => !KEY_ROLES.includes(roleKey) || actor.role === 'super_admin' || target.role === 'member';
+  // The approved session manager runs their own session; admins of bookings can run any.
   const canRun = (u, m) => !!u && (L.hasArea(u, 'bookings') || managerOf(m.id)?.user_id === u.id);
   // Standing in for the president: the session manager, on the day, for that session only.
   const actingOf = m => { const b = m.acting_booking_id && managerOf(m.id); return b && b.id === m.acting_booking_id ? b : null; };
@@ -39,10 +47,9 @@ module.exports = ({ route, db, tx, need, needArea, bad, forbid, notFound, L, now
   // Anyone can book these two roles in one tap, so their powers wait until an admin has approved the person.
   const holds = (u, mid, key) => !!u && !!db.prepare(`SELECT 1 FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id
     WHERE b.meeting_id = ? AND b.user_id = ? AND mr.role_key = ? AND b.verified = 1 AND b.status IN ('confirmed','completed')`).get(mid, u.id, key);
-  // The count is secret until it is announced: only the member who booked timekeeper for that session sees it, from the day itself on.
+  // The count is secret until it is announced: only the approved timekeeper of that session sees it, from the day itself on.
   // Nobody else does, admins and the club owner included. Announcing the result is therefore theirs too.
-  const timekeeperOf = mid => db.prepare(`SELECT b.user_id, u.name FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id JOIN users u ON u.id = b.user_id
-    WHERE b.meeting_id = ? AND mr.role_key = 'coordinator' AND b.status IN ('confirmed','completed') AND u.status = 'active'`).get(mid);
+  const timekeeperOf = mid => approved(mid, 'coordinator');
   const canSeeVotes = (u, mid) => { const m = u && db.prepare('SELECT * FROM meetings WHERE id = ?').get(mid); return !!m && m.status !== 'archived' && m.date <= L.kuwaitToday() && timekeeperOf(mid)?.user_id === u.id; };
   // Preparing the votes: voting admins, whoever stands in for the president, and the timekeeper.
   const canSetVotes = (u, mid) => canRunVotes(u, mid) || canSeeVotes(u, mid);
@@ -123,10 +130,11 @@ module.exports = ({ route, db, tx, need, needArea, bad, forbid, notFound, L, now
     if (have) bad(cardOf.get(have.role_key) === card ? 'already_have_role' : 'already_booked');
     const place = places(rows, card, drawRow(m.id)?.status === 'published').free[0];
     if (!place) bad(card.cap > 1 ? 'role_full' : 'role_taken');
+    const waits = !L.hasArea(u, 'bookings') || !canApprove(u, u, place.role_key), key = KEY_ROLES.includes(card.key) && waits;
     const id = Number(db.prepare("INSERT INTO bookings (meeting_role_id, meeting_id, user_id, status, created_at, verified) VALUES (?, ?, ?, 'confirmed', ?, ?)")
-      .run(place.id, m.id, u.id, now(), L.hasArea(u, 'bookings') ? 1 : 0).lastInsertRowid);
+      .run(place.id, m.id, u.id, now(), waits ? 0 : 1).lastInsertRowid);
     L.notify(db, u.id, 'booking', `Booked: ${card.en} — ${m.title_en}.`, `تم حجز دورك: ${card.ar} — ${m.title_ar}.`, `#/book/${m.id}`);
-    tellAdmins(u.id, `${u.name} booked ${card.en} (${m.title_en}).`, `${u.name} حجز دور ${card.ar} (${m.title_ar}).`);
+    tellAdmins(u.id, `${u.name} booked ${card.en} (${m.title_en}).${key ? ' The role waits for approval.' : ''}`, `${u.name} حجز دور ${card.ar} (${m.title_ar}).${key ? ' الدور بانتظار الاعتماد.' : ''}`);
     return { id, status: 'confirmed', card: card.key, team: teamOf(place.role_key) };
   }
   route('POST', '/api/meetings/:id/book', ctx => { const u = need(ctx); guard.take('book', u.id, 40); return tx(() => book(u, meetingRow(ctx.params.id), CARDS.find(c => c.key === ctx.body.role)))(); });
@@ -151,7 +159,7 @@ module.exports = ({ route, db, tx, need, needArea, bad, forbid, notFound, L, now
       db.prepare("UPDATE bookings SET status = 'cancelled', decided_at = ? WHERE id = ?").run(now(), b.id);
       tellAdmins(u.id, `${u.name} cancelled ${c.en} (${m.title_en}).`, `${u.name} ألغى حجز دور ${c.ar} (${m.title_ar}).`);
       L.notify(db, u.id, 'booking', `Booking cancelled: ${c.en} — ${m.title_en}.`, `أُلغي حجزك لدور ${c.ar} — ${m.title_ar}.`, `#/book/${m.id}`);
-      const boss = managerOf(m.id);
+      const boss = bookedBy(m.id, 'moderator');
       if (boss && boss.user_id !== u.id) L.notify(db, boss.user_id, 'booking', `${u.name} cancelled ${c.en} (${m.title_en}).`, `${u.name} ألغى حجز دور ${c.ar} (${m.title_ar}).`, `#/book/${m.id}`);
       return { ok: true };
     })();
@@ -275,5 +283,22 @@ module.exports = ({ route, db, tx, need, needArea, bad, forbid, notFound, L, now
     if (c.key === 'debater' && !!teamOf(mr.role_key) !== pub) return pub ? 'teams_published' : 'teams_not_drawn';
     return places(rowsOf(mid), c, pub).taken.filter(r => r.id !== mr.id).length >= c.cap ? 'role_full' : null;
   }
-  return { board, meetingOut, canSetVotes, canCountVotes, canSeeVotes, timekeeperOf, assignRefusal };
+  // Key roles nobody has approved yet: the admins who can approve them hear about it the day before and on the day.
+  // A role booked that same day needs no reminder: the booking itself told them.
+  function remindApprovals() {
+    const today = L.kuwaitToday(), tomorrow = new Date(Date.parse(today) + 864e5).toISOString().slice(0, 10);
+    const rows = db.prepare(`SELECT b.id, b.created_at, mr.role_key, m.date, m.title_en, m.title_ar, u.name, u.role FROM bookings b JOIN meeting_roles mr ON mr.id = b.meeting_role_id
+      JOIN meetings m ON m.id = b.meeting_id JOIN users u ON u.id = b.user_id
+      WHERE b.status = 'confirmed' AND b.verified = 0 AND m.status = 'scheduled' AND u.status = 'active' AND m.date IN (?, ?) AND mr.role_key IN (${KEY_ROLES.map(() => '?').join()})`).all(today, tomorrow, ...KEY_ROLES);
+    if (!rows.length) return;
+    const admins = db.prepare("SELECT * FROM users WHERE role IN ('admin','super_admin') AND status = 'active'").all().filter(a => L.hasArea(a, 'bookings'));
+    for (const r of rows) {
+      if (new Date(Date.parse(r.created_at) + 3 * 3600e3).toISOString().slice(0, 10) === today) continue;
+      const c = cardOf.get(r.role_key), on = r.date === today;
+      for (const a of admins) if (canApprove(a, r, r.role_key))
+        L.notify(db, a.id, 'admin', `${r.name} is still waiting for approval as ${c.en}: ${r.title_en} is ${on ? 'today' : 'tomorrow'}.`, `${r.name} ما زال دوره (${c.ar}) بانتظار الاعتماد: ${r.title_ar} ${on ? 'اليوم' : 'غداً'}.`, '#/admin/bookings', `approve:${r.id}:${today}:${a.id}`);
+    }
+  }
+
+  return { board, meetingOut, canSetVotes, canCountVotes, canSeeVotes, timekeeperOf, bookedBy, canApprove, remindApprovals, KEY_ROLES, assignRefusal };
 };

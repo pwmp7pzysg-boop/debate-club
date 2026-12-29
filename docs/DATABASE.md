@@ -106,6 +106,6 @@ Made from the real structure. Update it whenever a table changes.
 | Sessions and free places | Everyone |
 | Members' names, photos and points | Signed-in members, less for “limited” profiles |
 | Email addresses | The member; admins of Members, Points (new recruits only) and Reports (in the export) |
-| A vote count before publishing | Only the holder of منسق الوقت for that session |
+| A vote count before publishing | Only the approved منسق الوقت of that session |
 | Personal documents | The member and Members admins; the owner can open every file |
 | Audit log | The owner |

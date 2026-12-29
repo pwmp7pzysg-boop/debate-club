@@ -57,9 +57,10 @@ app/ arena/ session.html   today's pages, removed after M11
   - **Try it:** open a new chat in the project and ask “what is the next milestone?” It should answer M2.
   - **Commit:** `Add PRD, build plan, database guide and CLAUDE.md`
 
-- [ ] **M2. Approval for key roles**
+- [x] **M2. Approval for key roles**
   - مدير الجلسة and منسق الوقت get their powers after an admin's approval. Booking stays one tap
   - The member sees “waiting for approval”; Bookings admins get a reminder the day before and on the day. It needs a timed job, because Vercel sleeps between visits
+  - An admin who books one of these roles is approved by the owner only
   - Tables: none; uses `bookings.verified`
   - **Try it:** a new member books منسق الوقت and can't see the count. An admin approves, and now they can. With nobody approved, nobody can publish.
   - **Commit:** `Key roles need an admin's approval`
