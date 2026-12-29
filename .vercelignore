@@ -6,3 +6,5 @@ render.yaml
 PLATFORM.md
 .env*
 SECURITY_REPORT.md
+docs
+CLAUDE.md
